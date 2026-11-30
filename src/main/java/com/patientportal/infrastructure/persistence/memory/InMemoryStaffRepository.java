@@ -2,11 +2,13 @@ package com.patientportal.infrastructure.persistence.memory;
 
 import com.patientportal.domain.staff.model.Staff;
 import com.patientportal.domain.staff.repository.StaffRepository;
+import org.springframework.stereotype.Repository;
 
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 
+@Repository
 public class InMemoryStaffRepository implements StaffRepository {
 
     private final Map<String, Staff> staffMembers = new HashMap<>();

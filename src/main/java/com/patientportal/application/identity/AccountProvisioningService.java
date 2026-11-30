@@ -7,9 +7,11 @@ import com.patientportal.domain.patient.repository.PatientRepository;
 import com.patientportal.domain.staff.model.Staff;
 import com.patientportal.domain.staff.model.StaffType;
 import com.patientportal.domain.staff.repository.StaffRepository;
+import org.springframework.stereotype.Service;
 
 import java.util.Set;
 
+@Service
 public class AccountProvisioningService {
 
     private final PatientRepository patientRepository;

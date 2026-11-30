@@ -3,10 +3,12 @@ package com.patientportal.presentation.console;
 import com.patientportal.application.identity.AuthenticationService;
 import com.patientportal.application.identity.AuthenticatedUser;
 import com.patientportal.domain.identity.model.UserRole;
+import org.springframework.stereotype.Component;
 
 import java.util.Optional;
 import java.util.Scanner;
 
+@Component
 public class LoginConsole {
 
     private final AuthenticationService authenticationService;

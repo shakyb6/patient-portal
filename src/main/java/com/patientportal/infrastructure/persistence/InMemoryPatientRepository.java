@@ -3,9 +3,11 @@ package com.patientportal.infrastructure.persistence;
 
 import com.patientportal.domain.patient.model.Patient;
 import com.patientportal.domain.patient.repository.PatientRepository;
+import org.springframework.stereotype.Repository;
 
 import java.util.*;
 
+@Repository
 public class InMemoryPatientRepository implements PatientRepository {
 
     private final Map<String, Patient> patients = new HashMap<>();

@@ -5,9 +5,11 @@ import com.patientportal.domain.identity.model.*;
 import com.patientportal.domain.identity.repository.UserAccountRepository;
 import com.patientportal.domain.patient.repository.PatientRepository;
 import com.patientportal.domain.staff.repository.StaffRepository;
+import org.springframework.stereotype.Service;
 
 import java.util.Optional;
 
+@Service
 public class AuthenticationService {
 
     private final UserAccountRepository accountRepository;
