@@ -7,9 +7,11 @@ public class Patient {
     private final String fullName;
     private final String email;
     private final String phoneNumber;
+    private final Address address;
+    private final EmergencyContact emergencyContact;
 
     public Patient(String patientId, String fullName,
-                   String email, String phoneNumber) {
+                   String email, String phoneNumber, Address address, EmergencyContact emergencyContact) {
 
         if (patientId == null || patientId.isBlank()) {
             throw new IllegalArgumentException("Patient ID is required");
@@ -27,6 +29,8 @@ public class Patient {
         this.fullName = fullName;
         this.email = email;
         this.phoneNumber = phoneNumber;
+        this.address = address;
+        this.emergencyContact = emergencyContact;
     }
 
     public String getPatientId() {
@@ -43,5 +47,13 @@ public class Patient {
 
     public String getPhoneNumber() {
         return phoneNumber;
+    }
+
+    public Address getAddress() {
+        return address;
+    }
+
+    public EmergencyContact getEmergencyContact() {
+        return emergencyContact;
     }
 }
