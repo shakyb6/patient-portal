@@ -17,7 +17,6 @@ public class PatientPortalApplication {
     }
 
     @Bean
-    @Order(1)
     CommandLineRunner initializeAccounts(
             AccountProvisioningService provisioningService) {
 
@@ -25,27 +24,15 @@ public class PatientPortalApplication {
             System.out.println("Initializing demo accounts...");
 
             provisioningService.createPatientAccount(
-                    "A101", "P101",
-                    "asha@example.com", "Patient@123"
-            );
+                    "A101", "P101", "asha@example.com", "Patient@123");
 
             provisioningService.createStaffAccount(
-                    "A102", "S101",
-                    "john@clinic.com", "Staff@123"
-            );
+                    "A102", "S101", "john@clinic.com", "Staff@123");
 
             provisioningService.createStaffAccount(
-                    "A103", "S102",
-                    "admin@clinic.com", "Admin@123"
-            );
+                    "A103", "S102", "admin@clinic.com", "Admin@123");
 
             System.out.println("Demo accounts initialized.");
         };
-    }
-
-    @Bean
-    @Order(2)
-    CommandLineRunner startConsole(LoginConsole loginConsole) {
-        return args -> loginConsole.start();
     }
 }
