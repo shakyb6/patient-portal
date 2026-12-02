@@ -56,4 +56,21 @@ public class Patient {
     public EmergencyContact getEmergencyContact() {
         return emergencyContact;
     }
+
+
+    public Patient withUpdatedContactDetails(
+            String phoneNumber,
+            Address address,
+            EmergencyContact emergencyContact
+    ) {
+        return new Patient(
+                this.patientId,
+                this.fullName,
+                this.email,
+                phoneNumber,
+                address,
+                emergencyContact
+        );
+    }
+
 }

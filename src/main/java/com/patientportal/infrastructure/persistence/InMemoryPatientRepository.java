@@ -78,4 +78,13 @@ public class InMemoryPatientRepository implements PatientRepository {
     public List<Patient> findAll() {
         return new ArrayList<>(patients.values());
     }
+
+    @Override
+    public void save(Patient patient) {
+        if (patient == null) {
+            throw new IllegalArgumentException("Patient cannot be null");
+        }
+
+        patients.put(patient.getPatientId(), patient);
+    }
 }

@@ -2,7 +2,6 @@
 package com.patientportal;
 
 import com.patientportal.application.identity.AccountProvisioningService;
-import com.patientportal.presentation.console.LoginConsole;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -25,6 +24,9 @@ public class PatientPortalApplication {
 
             provisioningService.createPatientAccount(
                     "A101", "P101", "asha@example.com", "Patient@123");
+
+            provisioningService.createPatientAccount(
+                    "A104", "P102", "rahul@example.com", "Rahul@123");
 
             provisioningService.createStaffAccount(
                     "A102", "S101", "john@clinic.com", "Staff@123");
