@@ -46,7 +46,7 @@ public class AccountProvisioningService {
                     "Email does not match the patient's registered email");
         }
 
-        validateNoExistingAccount(patientId, email);
+        validateNoExistingAccount(accountId, patientId, email);
 
         String passwordHash = passwordHasher.hash(rawPassword);
 
@@ -89,7 +89,7 @@ public class AccountProvisioningService {
                     "Portal login is not enabled for this staff type yet");
         };
 
-        validateNoExistingAccount(staffId, email);
+        validateNoExistingAccount(accountId, staffId, email);
 
         String passwordHash = passwordHasher.hash(rawPassword);
 
@@ -106,7 +106,21 @@ public class AccountProvisioningService {
         return account;
     }
 
-    private void validateNoExistingAccount(String holderId, String email) {
+    private void validateNoExistingAccount(
+            String accountId,
+            String holderId,
+            String email
+    ) {
+
+        if (accountId == null || accountId.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Account ID is required");
+        }
+
+        if (accountRepository.findById(accountId).isPresent()) {
+            throw new IllegalArgumentException(
+                    "Account ID already exists");
+        }
 
         if (accountRepository.findByHolder(holderId).isPresent()) {
             throw new IllegalArgumentException(

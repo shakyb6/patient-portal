@@ -8,7 +8,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 
-@Repository
 public class InMemoryStaffRepository implements StaffRepository {
 
     private final Map<String, Staff> staffMembers = new HashMap<>();
