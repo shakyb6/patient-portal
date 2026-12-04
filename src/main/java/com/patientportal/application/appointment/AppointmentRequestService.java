@@ -1,0 +1,204 @@
+package com.patientportal.application.appointment;
+
+import com.patientportal.application.appointment.command.UpdateAppointmentDraftCommand;
+import com.patientportal.application.appointment.exception.AppointmentAccessDeniedException;
+import com.patientportal.application.appointment.exception.AppointmentNotFoundException;
+import com.patientportal.application.identity.AuthenticatedUser;
+import com.patientportal.domain.appointment.model.Appointment;
+import com.patientportal.domain.appointment.model.ValidationResult;
+import com.patientportal.domain.appointment.repository.AppointmentRepository;
+import com.patientportal.domain.appointment.service.AppointmentValidationService;
+import com.patientportal.domain.identity.model.AccountHolderType;
+import com.patientportal.domain.identity.model.UserAccount;
+import com.patientportal.domain.identity.model.UserRole;
+
+import com.patientportal.domain.identity.repository.UserAccountRepository;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+
+@Service
+public class AppointmentRequestService {
+
+    private final AppointmentRepository appointmentRepository;
+    private final AppointmentValidationService validationService;
+    private final UserAccountRepository accountRepository;
+
+    public AppointmentRequestService(
+            AppointmentRepository appointmentRepository,
+            AppointmentValidationService validationService,
+            UserAccountRepository accountRepository
+    ) {
+        this.appointmentRepository = appointmentRepository;
+        this.validationService = validationService;
+        this.accountRepository = accountRepository;
+    }
+
+    public Appointment createDraft(AuthenticatedUser user) {
+
+        ensurePatient(user);
+
+        String appointmentId = UUID.randomUUID().toString();
+
+        Appointment appointment = Appointment.createDraft(
+                appointmentId,
+                user.holderId(),
+                LocalDateTime.now()
+        );
+
+        appointmentRepository.save(appointment);
+
+        return appointment;
+    }
+
+    private void ensurePatient(AuthenticatedUser user) {
+
+        if (user == null
+                || user.holderType() != AccountHolderType.PATIENT
+                || !user.hasRole(UserRole.PATIENT)) {
+
+            throw new AppointmentAccessDeniedException(
+                    "Only patients can perform this operation"
+            );
+        }
+    }
+
+    private Appointment findOwnedAppointment(
+            AuthenticatedUser user,
+            String appointmentId
+    ) {
+        ensurePatient(user);
+
+        Appointment appointment = appointmentRepository
+                .findById(appointmentId)
+                .orElseThrow(() ->
+                        new AppointmentNotFoundException(
+                                "Appointment not found"
+                        )
+                );
+
+        if (!appointment.getPatientId().equals(user.holderId())) {
+
+            throw new AppointmentNotFoundException(
+                    "Appointment not found"
+            );
+        }
+
+        return appointment;
+    }
+
+    public Appointment getMyAppointment(
+            AuthenticatedUser user,
+            String appointmentId
+    ) {
+        return findOwnedAppointment(user, appointmentId);
+    }
+
+    public Appointment updateDraft(
+            AuthenticatedUser user,
+            String appointmentId,
+            UpdateAppointmentDraftCommand command
+    ) {
+        Appointment appointment =
+                findOwnedAppointment(user, appointmentId);
+
+        Objects.requireNonNull(command, "Update command is required");
+
+        appointment.updateDraft(
+                command.intake(),
+                command.clinicalContext(),
+                command.preferences(),
+                command.resourceRequirements(),
+                command.triageConsent(),
+                LocalDateTime.now()
+        );
+
+        appointmentRepository.save(appointment);
+
+        return appointment;
+    }
+
+    private String generateRequestReference() {
+
+        return "REQ-" + UUID.randomUUID();
+    }
+
+    public Appointment submitRequest(
+            AuthenticatedUser user,
+            String appointmentId
+    ) {
+        Appointment appointment =
+                findOwnedAppointment(user, appointmentId);
+
+        ensureActiveAccount(user);
+
+        LocalDateTime currentTime = LocalDateTime.now();
+
+        String requestReference =
+                appointment.getRequestReference();
+
+        if (requestReference == null) {
+            requestReference = generateRequestReference();
+        }
+
+        appointment.submit(requestReference, currentTime);
+
+        ValidationResult internalResult =
+                appointment.validateRequest(currentTime);
+
+        ValidationResult externalResult =
+                validationService.validate(
+                        appointment,
+                        currentTime
+                );
+
+        if (!internalResult.isValid()
+                || !externalResult.isValid()) {
+
+            appointment.markInvalid(
+                    externalResult,
+                    currentTime
+            );
+        }
+
+        appointmentRepository.save(appointment);
+
+        return appointment;
+    }
+
+    public Appointment reopenDraft(
+            AuthenticatedUser user,
+            String appointmentId
+    ) {
+        Appointment appointment =
+                findOwnedAppointment(user, appointmentId);
+
+        appointment.reopenDraft(LocalDateTime.now());
+
+        appointmentRepository.save(appointment);
+
+        return appointment;
+    }
+
+    private void ensureActiveAccount(AuthenticatedUser user) {
+
+        UserAccount account = accountRepository
+                .findById(user.accountId())
+                .orElseThrow(() ->
+                        new AppointmentAccessDeniedException(
+                                "Portal account not found"
+                        )
+                );
+
+        if (!account.canLogin()) {
+            throw new AppointmentAccessDeniedException(
+                    "Portal account is not active"
+            );
+        }
+    }
+
+
+}

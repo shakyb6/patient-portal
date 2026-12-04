@@ -1,6 +1,11 @@
 package com.patientportal.domain.appointment.model;
 
+import com.patientportal.domain.appointment.validation.AppointmentValidator;
+
+import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 public class Appointment {
 
@@ -24,6 +29,19 @@ public class Appointment {
     private LocalDateTime updatedAt;
     private LocalDateTime submittedAt;
     private LocalDateTime confirmedAt;
+
+    private List<ValidationError> validationErrors = List.of();
+
+    private String reservationId;
+
+    private String cancellationReason;
+    private LocalDateTime cancelledAt;
+
+    private String replacementAppointmentId;
+    private LocalDateTime rescheduledAt;
+
+    private LocalDateTime completedAt;
+    private LocalDateTime noShowMarkedAt;
 
     private Appointment(
             String appointmentId,
@@ -105,6 +123,7 @@ public class Appointment {
     ) {
 
         ensureStatus(AppointmentStatus.DRAFT);
+        ensureValidUpdateTime(currentTime);
 
         if (requestReference == null
                 || requestReference.isBlank()) {
@@ -114,11 +133,18 @@ public class Appointment {
             );
         }
 
-        ensureValidUpdateTime(currentTime);
+        if (this.requestReference != null
+                && !this.requestReference.equals(requestReference)) {
+
+            throw new IllegalArgumentException(
+                    "Existing request reference cannot be changed"
+            );
+        }
 
         this.requestReference = requestReference;
         this.submittedAt = currentTime;
         this.updatedAt = currentTime;
+        this.validationErrors = List.of();
         this.status = AppointmentStatus.SUBMITTED;
     }
 
@@ -194,6 +220,462 @@ public class Appointment {
     public LocalDateTime getConfirmedAt() {
         return confirmedAt;
     }
+
+    public List<ValidationError> getValidationErrors() {
+        return validationErrors;
+    }
+
+    public String getReservationId() {
+        return reservationId;
+    }
+
+    public String getCancellationReason() {
+        return cancellationReason;
+    }
+
+    public LocalDateTime getCancelledAt() {
+        return cancelledAt;
+    }
+
+    public String getReplacementAppointmentId() {
+        return replacementAppointmentId;
+    }
+
+    public LocalDateTime getRescheduledAt() {
+        return rescheduledAt;
+    }
+
+    public LocalDateTime getNoShowMarkedAt() {
+        return noShowMarkedAt;
+    }
+
+    public LocalDateTime getCompletedAt() {
+        return completedAt;
+    }
+
+    public ValidationResult validateRequest(
+            LocalDateTime currentTime
+    ) {
+        ensureStatus(AppointmentStatus.SUBMITTED);
+        ensureValidUpdateTime(currentTime);
+
+        return AppointmentValidator.validate(this, currentTime);
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    public void markValidated(
+            ValidationResult externalResult,
+            LocalDateTime currentTime
+    ) {
+
+        ensureStatus(AppointmentStatus.SUBMITTED);
+        ensureValidUpdateTime(currentTime);
+
+        if (externalResult == null) {
+            throw new IllegalArgumentException(
+                    "External validation result is required"
+            );
+        }
+
+        ValidationResult internalResult =
+                validateRequest(currentTime);
+
+        if (!internalResult.isValid()
+                || !externalResult.isValid()) {
+
+            throw new IllegalStateException(
+                    "Appointment has unresolved validation errors"
+            );
+        }
+
+        this.validationErrors = List.of();
+        this.status = AppointmentStatus.VALIDATED;
+        this.updatedAt = currentTime;
+    }
+
+    public void markInvalid(
+            ValidationResult externalResult,
+            LocalDateTime currentTime
+    ) {
+
+        ensureStatus(AppointmentStatus.SUBMITTED);
+        ensureValidUpdateTime(currentTime);
+
+        if (externalResult == null) {
+            throw new IllegalArgumentException(
+                    "External validation result is required"
+            );
+        }
+
+        List<ValidationError> errors = new ArrayList<>();
+
+        errors.addAll(
+                validateRequest(currentTime).errors()
+        );
+
+        errors.addAll(externalResult.errors());
+
+        if (errors.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Validation errors are required"
+            );
+        }
+
+        this.validationErrors = List.copyOf(errors);
+        this.status = AppointmentStatus.INVALID;
+        this.updatedAt = currentTime;
+    }
+
+    public void reopenDraft(LocalDateTime currentTime) {
+
+        ensureStatus(AppointmentStatus.INVALID);
+        ensureValidUpdateTime(currentTime);
+
+        this.status = AppointmentStatus.DRAFT;
+        this.validationErrors = List.of();
+        this.updatedAt = currentTime;
+    }
+
+    public void startTriage(LocalDateTime currentTime) {
+
+        ensureStatus(AppointmentStatus.VALIDATED);
+        ensureValidUpdateTime(currentTime);
+
+        this.status = AppointmentStatus.UNDER_TRIAGE;
+        this.updatedAt = currentTime;
+    }
+
+    public void markTriagePending(
+            LocalDateTime currentTime
+    ) {
+
+        ensureStatus(AppointmentStatus.UNDER_TRIAGE);
+        ensureValidUpdateTime(currentTime);
+
+        this.status = AppointmentStatus.TRIAGE_PENDING;
+        this.updatedAt = currentTime;
+    }
+
+    public void retryTriage(LocalDateTime currentTime) {
+
+        ensureStatus(AppointmentStatus.TRIAGE_PENDING);
+        ensureValidUpdateTime(currentTime);
+
+        this.status = AppointmentStatus.UNDER_TRIAGE;
+        this.updatedAt = currentTime;
+    }
+
+    public void referToClinicalStaff(
+            LocalDateTime currentTime
+    ) {
+
+        ensureStatus(AppointmentStatus.UNDER_TRIAGE);
+        ensureValidUpdateTime(currentTime);
+
+        this.status =
+                AppointmentStatus.REFERRED_TO_CLINICAL_STAFF;
+
+        this.updatedAt = currentTime;
+    }
+
+    public void markReadyForProposal(
+            LocalDateTime currentTime
+    ) {
+
+        ensureStatus(AppointmentStatus.UNDER_TRIAGE);
+        ensureValidUpdateTime(currentTime);
+
+        this.status = AppointmentStatus.AWAITING_PROPOSAL;
+        this.updatedAt = currentTime;
+    }
+
+    public void proposeAppointment(
+            AppointmentProposal proposal,
+            LocalDateTime currentTime
+    ) {
+
+        ensureStatus(AppointmentStatus.AWAITING_PROPOSAL);
+        ensureValidUpdateTime(currentTime);
+
+        if (proposal == null) {
+            throw new IllegalArgumentException(
+                    "Appointment proposal is required"
+            );
+        }
+
+        if (!proposal.timeSlot().isFuture(currentTime)) {
+            throw new IllegalArgumentException(
+                    "Proposed appointment must be in the future"
+            );
+        }
+
+        if (!proposal.satisfies(resourceRequirements)) {
+            throw new IllegalArgumentException(
+                    "Proposal does not satisfy resource requirements"
+            );
+        }
+
+        this.proposal = proposal;
+        this.status = AppointmentStatus.AWAITING_PATIENT_RESPONSE;
+        this.updatedAt = currentTime;
+    }
+
+    public void acceptProposal(
+            LocalDateTime currentTime
+    ) {
+
+        ensureStatus(
+                AppointmentStatus.AWAITING_PATIENT_RESPONSE
+        );
+
+        ensureValidUpdateTime(currentTime);
+
+        if (proposal == null) {
+            throw new IllegalStateException(
+                    "No appointment proposal exists"
+            );
+        }
+
+        if (!proposal.timeSlot().isFuture(currentTime)) {
+            throw new IllegalStateException(
+                    "The proposed appointment time has expired"
+            );
+        }
+
+        this.status = AppointmentStatus.PROPOSAL_ACCEPTED;
+        this.updatedAt = currentTime;
+    }
+
+    public void rejectProposal(
+            LocalDateTime currentTime
+    ) {
+
+        ensureStatus(
+                AppointmentStatus.AWAITING_PATIENT_RESPONSE
+        );
+
+        ensureValidUpdateTime(currentTime);
+
+        this.status = AppointmentStatus.PROPOSAL_REJECTED;
+        this.updatedAt = currentTime;
+    }
+
+    public void requestAnotherProposal(
+            LocalDateTime currentTime
+    ) {
+
+        ensureStatus(AppointmentStatus.PROPOSAL_REJECTED);
+        ensureValidUpdateTime(currentTime);
+
+        this.proposal = null;
+        this.status = AppointmentStatus.AWAITING_PROPOSAL;
+        this.updatedAt = currentTime;
+    }
+
+    public void confirm(
+            String appointmentNumber,
+            String reservationId,
+            LocalDateTime currentTime
+    ) {
+
+        ensureStatus(AppointmentStatus.PROPOSAL_ACCEPTED);
+        ensureValidUpdateTime(currentTime);
+
+        if (isBlank(appointmentNumber)) {
+            throw new IllegalArgumentException(
+                    "Appointment number is required"
+            );
+        }
+
+        if (isBlank(reservationId)) {
+            throw new IllegalArgumentException(
+                    "Reservation ID is required"
+            );
+        }
+
+        if (proposal == null) {
+            throw new IllegalStateException(
+                    "Appointment proposal is required"
+            );
+        }
+
+        if (!proposal.timeSlot().isFuture(currentTime)) {
+            throw new IllegalStateException(
+                    "Proposed appointment time has expired"
+            );
+        }
+
+        this.appointmentNumber = appointmentNumber;
+        this.reservationId = reservationId;
+        this.confirmedAt = currentTime;
+        this.updatedAt = currentTime;
+        this.status = AppointmentStatus.CONFIRMED;
+    }
+
+    public void reservationFailed(
+            LocalDateTime currentTime
+    ) {
+
+        ensureStatus(AppointmentStatus.PROPOSAL_ACCEPTED);
+        ensureValidUpdateTime(currentTime);
+
+        this.proposal = null;
+        this.status = AppointmentStatus.AWAITING_PROPOSAL;
+        this.updatedAt = currentTime;
+    }
+
+    public boolean canModify(
+            LocalDateTime currentTime,
+            Duration cutoff
+    ) {
+
+        if (currentTime == null
+                || cutoff == null
+                || cutoff.isNegative()) {
+
+            throw new IllegalArgumentException(
+                    "Invalid modification time or cutoff"
+            );
+        }
+
+        if (status != AppointmentStatus.CONFIRMED
+                || proposal == null) {
+
+            return false;
+        }
+
+        LocalDateTime startTime =
+                proposal.timeSlot().startTime();
+
+        if (!startTime.isAfter(currentTime)) {
+            return false;
+        }
+
+        LocalDateTime modificationDeadline =
+                startTime.minus(cutoff);
+
+        return !currentTime.isAfter(modificationDeadline);
+    }
+
+    public void cancel(
+            String reason,
+            LocalDateTime currentTime,
+            Duration cutoff
+    ) {
+
+        ensureStatus(AppointmentStatus.CONFIRMED);
+        ensureValidUpdateTime(currentTime);
+
+        if (!canModify(currentTime, cutoff)) {
+            throw new IllegalStateException(
+                    "Appointment cancellation deadline has passed"
+            );
+        }
+
+        if (isBlank(reason)) {
+            throw new IllegalArgumentException(
+                    "Cancellation reason is required"
+            );
+        }
+
+        this.cancellationReason = reason;
+        this.cancelledAt = currentTime;
+        this.status = AppointmentStatus.CANCELLED;
+        this.updatedAt = currentTime;
+    }
+
+    public void markRescheduled(
+            String replacementAppointmentId,
+            LocalDateTime currentTime,
+            Duration cutoff
+    ) {
+
+        ensureStatus(AppointmentStatus.CONFIRMED);
+        ensureValidUpdateTime(currentTime);
+
+        if (!canModify(currentTime, cutoff)) {
+            throw new IllegalStateException(
+                    "Appointment rescheduling deadline has passed"
+            );
+        }
+
+        if (isBlank(replacementAppointmentId)) {
+            throw new IllegalArgumentException(
+                    "Replacement appointment ID is required"
+            );
+        }
+
+        if (this.appointmentId.equals(
+                replacementAppointmentId)) {
+
+            throw new IllegalArgumentException(
+                    "Replacement appointment cannot be the same appointment"
+            );
+        }
+
+        this.replacementAppointmentId =
+                replacementAppointmentId;
+
+        this.rescheduledAt = currentTime;
+        this.status = AppointmentStatus.RESCHEDULED;
+        this.updatedAt = currentTime;
+    }
+
+    public void complete(LocalDateTime currentTime) {
+
+        ensureStatus(AppointmentStatus.CONFIRMED);
+        ensureValidUpdateTime(currentTime);
+
+        if (proposal == null) {
+            throw new IllegalStateException(
+                    "Appointment proposal is required"
+            );
+        }
+
+        if (currentTime.isBefore(
+                proposal.timeSlot().startTime())) {
+
+            throw new IllegalStateException(
+                    "Appointment has not started yet"
+            );
+        }
+
+        this.completedAt = currentTime;
+        this.status = AppointmentStatus.COMPLETED;
+        this.updatedAt = currentTime;
+    }
+
+    public void markNoShow(LocalDateTime currentTime) {
+
+        ensureStatus(AppointmentStatus.CONFIRMED);
+        ensureValidUpdateTime(currentTime);
+
+        if (proposal == null) {
+            throw new IllegalStateException(
+                    "Appointment proposal is required"
+            );
+        }
+
+        if (currentTime.isBefore(
+                proposal.timeSlot().endTime())) {
+
+            throw new IllegalStateException(
+                    "Appointment time has not ended yet"
+            );
+        }
+
+        this.noShowMarkedAt = currentTime;
+        this.status = AppointmentStatus.NO_SHOW;
+        this.updatedAt = currentTime;
+    }
+
+    public boolean isTerminal() {
+        return status.isTerminal();
+    }
+
 
 
 }

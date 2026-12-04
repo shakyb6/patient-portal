@@ -20,5 +20,18 @@ public enum AppointmentStatus {
     CANCELLED,
     RESCHEDULED,
     COMPLETED,
-    NO_SHOW
+    NO_SHOW;
+
+
+    public boolean isTerminal() {
+
+        return switch (this) {
+            case CANCELLED,
+                 RESCHEDULED,
+                 COMPLETED,
+                 NO_SHOW -> true;
+
+            default -> false;
+        };
+    }
 }
