@@ -1,48 +1,53 @@
-# Migrate API Authentication to JWT Access Tokens
+# Expose Patient Appointment Requests over REST
 
 **Status** — Implemented and verified on 2026-12-08.
 
+## Prerequisite verification
+
+Appointment request validation is complete at the application-service level. `submitRequest()` checks ownership and active patient-account eligibility, runs both validators, and persists either `VALIDATED` or `INVALID` with the validation errors. The owner can reopen an invalid request, correct it, and resubmit with the same reference. The existing domain guard rejects triage for invalid requests.
+
+The appointment submission and correction workflow was verified against disposable PostgreSQL 18.6. [SPECIFICATION.md](SPECIFICATION.md) records the completed validation and REST work. Doctor availability, scheduling, and historical `SUBMITTED` requests remain outside this increment.
+
 ## Objective
 
-Replace the portal API's session authentication with Spring Security bearer authentication using access tokens signed with HS256 and valid for 15 minutes. Keep the existing identity and authorization behavior. The previous appointment validation task is recorded in [PROGRESS.md](PROGRESS.md).
+Expose the existing patient-owned request workflow described in SPECIFICATION.md §7 (APT-01–06) and follow the API rules in §13. Patients can create, read, edit, submit, and reopen one request at a time.
 
-This task implements the JWT authentication requirements in [SPECIFICATION.md](SPECIFICATION.md), including AUTH-04 through AUTH-06, and follows the security rules in [AGENTS.md](AGENTS.md).
+## HTTP contract
 
-## Requirements
+All routes require the existing JWT bearer authentication and the `PATIENT` role.
 
-- Keep `POST /api/auth/login` and its existing email, BCrypt password, account status, and holder eligibility checks. On success, return HTTP 200 with `accessToken`, `tokenType` set to `Bearer`, and `expiresIn` set to `900` seconds. Invalid credentials or ineligible accounts receive HTTP 401.
-- Accept tokens only in the `Authorization: Bearer` header. Use Spring Security's built-in OAuth2 Resource Server support for bearer authentication. Require the HS256 signature, expected issuer and audience, account ID as the subject, and both `iat` and `exp`. Reject future issuance, nonpositive lifetimes, and lifetimes longer than 900 seconds. Set expiry to 900 seconds for login-issued tokens.
-- Resolve the verified subject through the existing account repository on protected requests. Recheck account status and holder eligibility. Construct the existing `AuthenticatedUser` with the current holder and roles from the server-side record.
-- Keep `GET /api/auth/me`, the existing patient, staff, and admin route permissions, and the service-level ownership checks. Return HTTP 401 for missing or invalid authentication and HTTP 403 when authenticated users lack the required route role. Preserve existing ownership-related responses.
-- Retire `GET /api/auth/csrf` and `POST /api/auth/logout` as part of the migration. Client logout discards the token. A copy remains usable until expiration while the account stays eligible. Users sign in again for a new token.
+| Method and path | Application service | Success response |
+| --- | --- | --- |
+| `POST /api/patient/appointments` | `createDraft` | `201 Created` with a `Location` header and the new `DRAFT` response. No request body is needed. |
+| `GET /api/patient/appointments/{id}` | `getMyAppointment` | `200 OK` with the patient's request and its current status. |
+| `PUT /api/patient/appointments/{id}` | `updateDraft` | `200 OK` with the updated draft. The body replaces the editable draft fields and may be incomplete. |
+| `POST /api/patient/appointments/{id}/submit` | `submitRequest` | `200 OK` with `VALIDATED` or `INVALID`. An invalid submission is saved and the response includes its field errors. |
+| `POST /api/patient/appointments/{id}/reopen` | `reopenDraft` | `200 OK` with the reopened `DRAFT`, the same reference, and cleared validation errors. |
 
-## Security and scope constraints
+## Requirements and constraints
 
-- Load the signing key from external configuration. Require at least 32 random bytes and fail startup if the key is missing, malformed, or too short. Keep keys and tokens out of source control and logs. Use HTTPS in deployment.
-- Keep tokens free of passwords, password hashes, contact details, and clinical data. Use current server-side roles for authorization.
-- Use a stateless API security chain. Do not create an authentication session or accept credentials from cookies or URL parameters. Limit the CSRF configuration change to the header-only API and keep protection for any cookie-authenticated endpoints.
-- Use the existing account and patient/staff records. No refresh tokens, new database tables, token store, revocation list, or custom JWT filters.
-- Keep JWT and Spring Security code outside domain models. Reuse existing account verification and retain `AuthenticatedUser`. Scope the changes to authentication wiring, login response, configuration, and focused tests. Use synthetic data.
-- Run demo data initializers only when Spring lists `dev` as an active profile. A fallback default profile must not trigger seeding.
+- Add a thin controller that passes `@AuthenticationPrincipal AuthenticatedUser` to `AppointmentRequestService`. Derive ownership from that principal. Requests accept no patient ID or account ID as the owner.
+- Map the draft request DTO to the existing `UpdateAppointmentDraftCommand` and its five input groups: intake, clinical context, preferences, resource requirements, and triage consent. Preserve missing values and the distinction between null and empty collections. Keep submission validation in the existing validators.
+- Map the aggregate to a patient-facing response DTO with the appointment ID, status, request reference, creation/update/submission timestamps, editable draft fields, and validation errors as field/message pairs. Expose no JPA entities or internal persistence details.
+- Reuse `ApiErrorResponse` for application errors. Use `400` for malformed or structurally invalid draft input, `401` for missing or invalid JWT authentication, `403` for access denial or a missing patient role, and the same `404` for missing and other-patient requests. Use `409` for disallowed lifecycle changes or optimistic-lock conflicts. Keep exception handling specific to these known cases.
+- Preserve the aggregate, transactions, ownership checks, validators, and PostgreSQL mappings. Keep this increment to the five routes. Appointment lists and history, staff APIs, proposals, AI triage, and reservations belong to later increments.
+- Follow [AGENTS.md](AGENTS.md). Wait for approval before changing implementation code. Verify with synthetic data and disposable PostgreSQL.
+
+## Implementation
+
+1. Add the request and response DTOs and a controller that delegates to the five existing service methods.
+2. Add targeted appointment error mappings alongside the existing API error handling. Reuse the JWT security chain and the existing patient route rule.
+3. Add focused HTTP acceptance tests with bearer tokens. Run them and the existing PostgreSQL suite through `mvn test` with `APPOINTMENT_TEST_JDBC_URL` set, then record the results in PROGRESS.md.
 
 ## Acceptance criteria
 
-- [x] An eligible login returns a usable HS256 access token with a 900-second expiry. Wrong credentials, inactive accounts, and ineligible holders receive HTTP 401.
-- [x] A valid bearer token reaches `GET /api/auth/me` and permitted patient routes with an `AuthenticatedUser` principal. Missing, malformed, incorrectly signed, or wrong-algorithm tokens receive HTTP 401. Wrong issuer, wrong audience, and missing required claims also produce HTTP 401. A token works immediately before its expiration and is rejected at the exact expiration instant and afterward.
-- [x] Missing `iat` or `exp`, future issuance, and zero or negative lifetimes return HTTP 401. A 900-second token is accepted before expiry, and a 901-second token is rejected.
-- [x] An account locked, disabled, or removed after token issuance loses access on the next request. A role change takes effect on the next request, and an ineligible holder is denied.
-- [x] Existing route rules and patient ownership checks still apply. A valid account without the route role receives HTTP 403. Supplying another patient's ID does not change which profile is read or updated.
-- [x] Login and authenticated requests create no authentication session or cookies. Tokens in cookies or query parameters and existing session authentication are ignored. Header-authenticated API writes work without a CSRF token. The legacy CSRF and logout routes are retired.
-- [x] Startup rejects a missing, malformed, or undersized signing key. The migration adds no refresh endpoint, database tables, or custom JWT filters.
-- [x] Mocked demo initializers run with active `dev` and receive no calls with the default profile, `prod`, or fallback-only `dev`.
-- [x] Focused authentication tests and the existing PostgreSQL suite passed with `APPOINTMENT_TEST_JDBC_URL` set. Verified results are recorded in [PROGRESS.md](PROGRESS.md).
+- [x] An authenticated patient can create a draft, follow its `Location`, read it, and replace its editable fields. Incomplete and null-versus-empty values survive a read after saving.
+- [x] Valid submission returns `VALIDATED`. Invalid submission returns `INVALID` with field errors, and a later GET returns the saved status and errors.
+- [x] The owner can reopen, correct, and resubmit an invalid request. Reopening clears errors and correction preserves the reference.
+- [x] Missing or invalid JWTs receive `401`. A valid non-patient token receives `403`. A second patient receives the same `404` as for a missing request when reading, editing, submitting, or reopening another patient's request. Denied writes leave the stored request unchanged.
+- [x] Malformed or structurally invalid draft input receives `400`. Illegal transitions and optimistic-lock conflicts receive `409`.
+- [x] The new HTTP tests and existing PostgreSQL and authentication suites passed without skips.
 
-## Configuration and verification
+## Verification
 
-Set `PORTAL_JWT_SECRET` externally to the Base64 encoding of at least 32 randomly generated bytes. Each protected request reloads the account and checks holder eligibility. Logout is local to the client. A copied token remains usable until its expiry while account and holder eligibility continue to pass.
-
-`mvn test` passed 35 cases with zero failures, errors, or skips. The 14 JWT cases used Spring MVC and Spring Security with mocked account and holder repositories. The 4 profile cases exercised the runner with mocked initializers and wrote no demo records. The 17 appointment cases ran against disposable PostgreSQL 18.6. [JWT acceptance tests](src/test/java/com/patientportal/infrastructure/security/JwtAuthenticationAcceptanceTest.java) · [Demo profile tests](src/test/java/com/patientportal/DemoProfileInitializationTest.java)
-
-## Deferred production security improvements
-
-Deployment verification remains open for HTTPS, signing-key management, log redaction, and an end-to-end PostgreSQL-backed login. Keep `dev` disabled in production and replace base Hibernate auto-update with controlled migrations. [Production security requirements](SPECIFICATION.md#deferred-production-security-improvements)
+`mvn test` passed all 47 cases with zero failures, errors, or skips. This includes 12 appointment HTTP cases and 17 appointment integration cases against disposable PostgreSQL 18.6, plus 14 JWT and 4 demo-profile cases. The HTTP tests use signed bearer tokens and mocked identity repositories. They inject an optimistic-lock exception to verify the HTTP response, and the repository suite verifies a real concurrent update conflict. [Appointment HTTP tests](src/test/java/com/patientportal/infrastructure/persistence/postgres/appointment/PatientAppointmentApiTest.java)

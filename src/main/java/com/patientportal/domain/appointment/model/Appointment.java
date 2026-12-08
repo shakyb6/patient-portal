@@ -1,5 +1,6 @@
 package com.patientportal.domain.appointment.model;
 
+import com.patientportal.domain.appointment.exception.AppointmentStatusConflictException;
 import com.patientportal.domain.appointment.validation.AppointmentValidator;
 
 import java.time.Duration;
@@ -146,10 +147,7 @@ public class Appointment {
     private void ensureStatus(AppointmentStatus expectedStatus) {
 
         if (this.status != expectedStatus) {
-            throw new IllegalStateException(
-                    "Expected status: " + expectedStatus
-                            + ", but current status is: " + status
-            );
+            throw new AppointmentStatusConflictException(expectedStatus, status);
         }
     }
 

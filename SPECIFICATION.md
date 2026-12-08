@@ -190,7 +190,7 @@ Acceptance: relevant workflow events create appropriate notifications; reminders
 
 ## 13. API and frontend requirements
 
-Backend first; React later. Use request/response DTOs, input validation, consistent error responses and authenticated principal for identity. Do not serialize persistence entities directly. Map validation, access, not-found and concurrency errors appropriately; define exact API contracts in CURRENT_TASK.md before implementation. Appointment endpoints are not yet confirmed implemented. React must send the access token in the `Authorization: Bearer` header, discard it on logout, and return to sign-in when it expires. Configure CORS for the approved deployment topology. Do not weaken security to simplify frontend integration.
+Backend first; React later. Use request/response DTOs, input validation, consistent error responses and authenticated principal for identity. Do not serialize persistence entities directly. Map validation, access, not-found and concurrency errors appropriately; define exact API contracts in CURRENT_TASK.md before implementation. The patient appointment API supports creating, reading, editing, submitting, and reopening an owned request under `/api/patient/appointments`. Submission returns the saved `VALIDATED` or `INVALID` state and its field errors. React must send the access token in the `Authorization: Bearer` header, discard it on logout, and return to sign-in when it expires. Configure CORS for the approved deployment topology. Do not weaken security to simplify frontend integration.
 
 ## 14. Quality, privacy and testing
 
@@ -217,12 +217,13 @@ Status is based on prior project discussions and the user's Codex report, not in
 | Patient profile read/contact update | Implemented and manually tested |
 | Patient, Staff, UserAccount PostgreSQL adapters | Implementation previously guided; verify local completion/tests |
 | Appointment domain, value objects, validator, scheduling policy | Implemented |
-| Appointment request application service | Partial: valid submission transition pending |
+| Appointment request application service | Implemented and verified. Valid submissions reach VALIDATED, invalid submissions persist field errors, and corrected requests retain their reference. |
 | Appointment PostgreSQL persistence | Codex reports completed; five disposable PostgreSQL integration tests passed |
-| Appointment API, triage, reservations, staff workflow | Planned or incomplete |
+| Patient appointment request API | Implemented and verified with 12 HTTP acceptance cases against disposable PostgreSQL. |
+| Appointment history, triage, reservations, staff workflow | Planned or incomplete |
 | Insurance, billing, lab reports, notifications, React | Planned |
 
-Recommended next increments: complete appointment validation; appointment REST APIs and tests; TriageAssessment; mock triage; real AI integration after safety review; ResourceReservation and availability; staff proposals; acceptance and confirmation; cancellation/rescheduling; history; notifications; insurance/billing/lab reports; frontend. This sequence is adjustable with owner approval.
+Recommended next increments: TriageAssessment; mock triage; real AI integration after safety review; ResourceReservation and availability; staff proposals; acceptance and confirmation; cancellation/rescheduling; history; notifications; insurance/billing/lab reports; frontend. This sequence is adjustable with owner approval.
 
 ## 16. Out of scope for initial release
 

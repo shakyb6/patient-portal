@@ -50,7 +50,7 @@ public class GlobalExceptionHandler {
         return buildErrorResponse(HttpStatus.BAD_REQUEST, errors);
     }
 
-    private ResponseEntity<ApiErrorResponse> buildErrorResponse(
+    static ResponseEntity<ApiErrorResponse> buildErrorResponse(
             HttpStatus status,
             String message) {
 

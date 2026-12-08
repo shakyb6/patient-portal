@@ -1,5 +1,12 @@
 # Patient Portal Progress
 
+## Patient appointment REST API completed on 2026-12-08
+
+- Added five JWT-protected patient routes under `/api/patient/appointments` for creating, reading, replacing, submitting, and reopening an owned request. The routes reuse the application service and its ownership and validation checks.
+- Drafts preserve missing values and null versus empty collections. Submission returns the saved status and field errors, and correction retains the original reference.
+- Added structured appointment errors for invalid input, application access denial, not-found or other-patient requests, invalid state transitions, and optimistic-lock conflicts. Missing or invalid tokens and wrong roles use the existing security responses.
+- `mvn test` passed 47 cases with zero failures, errors, or skips. The 12 new HTTP cases used signed JWTs and disposable PostgreSQL 18.6 for appointment storage. An injected exception verified the HTTP `409` response, and the existing repository suite verified real concurrent update rejection. [CURRENT_TASK.md](CURRENT_TASK.md)
+
 ## JWT verification findings resolved on 2026-12-08
 
 - The Spring Security validator now requires `iat` and `exp`, rejects future issuance and nonpositive lifetimes, and enforces a maximum lifetime of 900 seconds. Exact expiry rejection is preserved.
@@ -37,18 +44,18 @@ Compared [SPECIFICATION.md](SPECIFICATION.md), [AGENTS.md](AGENTS.md), and [CURR
 | Account provisioning (AUTH-01–03) | Source confirms internal provisioning for established patients and active, eligible staff, with email matching and duplicate-account checks. The roles are PATIENT, OFFICE_STAFF, and ADMIN. BCrypt hashes are used for login, inactive accounts are rejected, and there is no public registration endpoint. |
 | JWT authentication and authorization (AUTH-04–06) | Login, bearer validation, exact expiry, current account and role checks, HTTP 401/403, and profile ownership are covered by the authentication suite. |
 | Appointment persistence and draft data (APT-01–03, §3) | PostgreSQL stores the full aggregate using relational columns and collection tables. Tests verify incomplete drafts, null and empty collections, order and duplicates, precise timestamps, historical states, ownership on lookup, and concurrent update rejection on the same appointment. The entity mapping declares uniqueness for request references and appointment numbers. |
+| Patient appointment request API (APT-01–06, §13) | A patient can create, read, edit, submit, and reopen their own request over HTTP. Validation, status tracking by ID, role checks, and ownership are verified. |
 
 ### Partial
 
 | Requirement | Implemented and remaining |
 | --- | --- |
 | Patient profile (PAT-01–03) | GET and PUT select the patient from the authenticated principal. The JWT suite verifies HTTP profile ownership using mocked repositories. PUT validates contact fields and preserves name and email. When address or emergency contact is omitted, the nested DTO has no required-object constraint and the controller can throw a server error. Staff-verified changes and profile persistence across restart remain unverified. |
-| Appointment requests (APT-04–06, V1–V4, V9–V11) | The service creates, reads, updates, submits, and reopens owned requests. The submission and correction acceptance criteria are verified. Patient-facing HTTP access, request tracking, and actual doctor availability remain pending. Previously persisted SUBMITTED requests are outside the completed increment. |
 | Scheduling and attendance (SCH-01–06, LIFE-01–03, V5–V8) | The aggregate has guards for proposals, acceptance, reservation failure, confirmation, cancellation, rescheduling, completion, and no-show. A patient-overlap helper and a provisional 24-hour cutoff exist. The helper is unused by a booking flow. There is no availability/specialty check, matching reservation verification, cross-appointment locking, resource release, or atomic replacement booking. These operations have no patient or staff API. |
 
 ### Pending
 
-- **Appointment and staff APIs (§§9–10, 13).** Add request status and history, proposal responses, and authorized staff workflows. Define appointment validation, access, not-found, and concurrency error responses.
+- **Further appointment and staff APIs (§§9–10, 13).** Appointment lists and history, proposal responses, and authorized staff workflows remain pending.
 - **AI triage (TRI-01–06).** The aggregate can enter and leave triage states. A separate TriageAssessment, mock engine, privacy-filtered inputs, output validation, audit records, escalation and clinical handoff are pending.
 - **Resource reservations (SCH, LIFE).** A separate ResourceReservation and booking coordination are pending, including conflict prevention under concurrent bookings.
 - **Records and notifications (REC, NOT).** InsurancePolicy, Bill, LabReport, Notification, their access-controlled workflows, and reminder administration are pending.
