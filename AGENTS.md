@@ -76,3 +76,17 @@ The project contains four primary layers:
 - Update PROGRESS.md after verifying completed features.
 - Do not commit, push, delete database records or modify credentials without approval.
 - Stop after completing the requested task.
+
+## Spec-Driven Development Workflow
+
+Before implementing any feature:
+
+1. Read SPECIFICATION.md, PROGRESS.md and CURRENT_TASK.md.
+2. Inspect the relevant existing source code.
+3. Check the current task against project requirements.
+4. Propose an implementation plan and wait for approval.
+5. Implement only the approved task.
+6. Run relevant tests and verify acceptance criteria.
+7. Update PROGRESS.md after successful verification.
+
+Do not modify project requirements or aggregate boundaries without approval. Report conflicting requirements, assumptions and limitations.

@@ -2,14 +2,12 @@ package com.patientportal.infrastructure.persistence.memory;
 
 import com.patientportal.domain.appointment.model.Appointment;
 import com.patientportal.domain.appointment.repository.AppointmentRepository;
-import org.springframework.stereotype.Repository;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
-@Repository
 public class InMemoryAppointmentRepository
         implements AppointmentRepository {
 

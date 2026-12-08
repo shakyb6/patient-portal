@@ -1,0 +1,228 @@
+# Patient Portal — Project Specification
+
+Version: 1.0 | Baseline: 2026-12-04
+
+## 1. Purpose and scope
+
+Provide a secure portal for established clinic patients to manage appointment requests, view their information and receive updates. Office staff coordinate requests, proposals and bookings. Administrators manage authorized administrative settings. AI assists urgency classification; it does not diagnose or prescribe treatment.
+
+This is a living requirements baseline. MUST denotes a required behavior. Planned functionality is not a claim of implementation. AGENTS.md governs coding conventions; PROGRESS.md records verified progress; CURRENT_TASK.md defines the approved implementation increment. Resolve conflicting or ambiguous requirements with the project owner before changing code.
+
+## 2. Actors and permissions
+
+| Actor | Responsibilities |
+|---|---|
+| Patient | Access own profile, submit requests, respond to proposals, manage eligible appointments, view own records and notifications |
+| Office staff | Review requests, coordinate scheduling and resources, manage appointments, verify requested record changes |
+| Administrator | Authorized administrative operations, including reminder settings |
+| Clinical staff | Receive clinical referrals through an approved handoff; separate portal login is not in initial scope |
+
+Doctors, nurses, rooms and facilities are scheduling resources. Their existence does not imply portal accounts. Enforce role permissions and object-level ownership on the server; never trust a patient ID supplied by the client as proof of ownership.
+
+## 3. Architecture and technology constraints
+
+- Java 21, Maven, Spring Boot, Spring Security, PostgreSQL, Spring Data JPA/Hibernate; React frontend later.
+- DDD-inspired layered architecture: domain, application, infrastructure, presentation, with configuration for wiring.
+- Domain models MUST remain framework-independent. Business invariants and lifecycle transitions belong in domain models or domain services. Application services orchestrate use cases and transactions. Controllers use DTOs and delegate business operations.
+- Domain repository interfaces are implemented by infrastructure adapters. Separate JPA entities, embeddables and mappers from domain models. Reference other aggregates by ID.
+- Keep Appointment as one aggregate; do not split it merely because of class size or table count. AppointmentProposal is a value object. Do not add unnecessary abstractions or rewrite working code without approval.
+- PostgreSQL is normal application persistence; in-memory repositories may support isolated tests. Use relational columns, @Embeddable and @ElementCollection for Appointment; preserve null versus empty collections, ordering, duplicates and historical state. Restore persisted aggregates without replaying business transitions.
+- Use transactional write use cases and optimistic locking for appointment updates. Resource allocation needs additional concurrency protection across appointments. Use database uniqueness constraints for assigned references and numbers.
+- Local schema auto-update is development-only; plan controlled migrations before deployment. Keep credentials outside source control and use synthetic test data.
+
+## 4. Aggregate boundaries
+
+| Aggregate | Responsibility |
+|---|---|
+| Patient | Established patient identity and profile |
+| UserAccount | Credentials, account status, holder identity and roles |
+| Staff | Staff identity, type and active status |
+| Appointment | Request intake, validation state, proposal and booking lifecycle |
+| TriageAssessment | Urgency assessment, outcome and audit history |
+| ResourceReservation | Resource allocation, availability and reservation lifecycle |
+| InsurancePolicy | Patient insurance information and verified changes |
+| Bill | Read-only patient billing information |
+| LabReport | Read-only patient laboratory information |
+| Notification | Patient-facing updates and reminders |
+
+The last six aggregate implementations must be verified against source before claiming completion. Cross-aggregate operations are coordinated by application services; do not embed independent aggregate objects inside Appointment.
+
+## 5. Identity and access (AUTH)
+
+- AUTH-01: Only established patients and authorized existing staff may receive accounts. No public self-registration.
+- AUTH-02: Provisioning verifies holder existence, matching email and account uniqueness; staff must be eligible and active. Roles: PATIENT, OFFICE_STAFF, ADMIN. Doctor/nurse portal roles are excluded initially.
+- AUTH-03: Store BCrypt password hashes, never plaintext passwords. Account states ACTIVE, LOCKED, DISABLED; only active eligible accounts may authenticate.
+- AUTH-04: Use session-based authentication, session fixation protection, CSRF protection and secure cookie configuration appropriate to deployment. Do not introduce JWT without approval.
+- AUTH-05: Logout invalidates the server session; subsequent protected requests must be denied. Account locking and role changes must eventually invalidate or recheck existing authorization; immediate session revocation is not yet verified.
+- AUTH-06: Patient access is restricted to own records. Staff/admin access is limited to authorized duties. Never expose password hashes or sensitive internal errors.
+
+Existing API baseline: GET /api/auth/csrf, POST /api/auth/login, GET /api/auth/me, POST /api/auth/logout. Patient routes under /api/patient/**; staff routes under /api/staff/**; admin routes under /api/admin/**. Verify actual security configuration before extending routes.
+
+Acceptance: eligible account can log in; wrong credentials or inactive account denied; CSRF enforced on protected writes; logout prevents reuse of session; cross-patient access denied.
+
+## 6. Patient profile (PAT)
+
+- PAT-01: Patient can view own identity, contact information, address and emergency contact.
+- PAT-02: Validate contact updates. Patient identity is not freely editable through contact update operations.
+- PAT-03: Support requested profile changes and staff verification where required by clinic policy.
+
+Existing baseline: GET and PUT /api/patient/profile, direct contact updates. Staff approval workflow is not implemented/verified; determine which fields require approval before changing the existing behavior.
+
+Acceptance: patient sees only own profile; invalid contact data rejected; valid changes persist across restart; protected identity fields cannot be overwritten.
+
+## 7. Appointment request (APT)
+
+- APT-01: Patient creates and saves an incomplete draft. Draft fields may be unanswered; unanswered collections differ from explicitly empty collections.
+- APT-02: Intake includes visit type (consultation, follow-up, lab, immunization, procedure), reason, symptoms and duration; clinical context includes age, pregnancy, chronic conditions, medication status/list and allergies.
+- APT-03: Preferences include doctor, facility, date and time window; resource requirements include doctor, nurse, room and facility as applicable. Record automated triage consent and information confirmation.
+- APT-04: Submission assigns a unique request reference; retain it on correction/resubmission. Patient can track own request status.
+- APT-05: Collect internal and external validation errors. Valid submissions become VALIDATED; invalid submissions become INVALID with persisted errors. Invalid requests MUST NOT enter AI triage. Invalid requests can reopen as drafts and be corrected.
+- APT-06: Only the owner may edit, submit or reopen a request, and only in permitted states. Verify active account eligibility at submission.
+
+### 7.1 Validation rules
+
+| ID | Rule | Stage |
+|---|---|---|
+| V1 | Established patient and active eligible account | Submission |
+| V2 | Mandatory intake and valid patient email/phone | Submission |
+| V3 | Preferred date/time is future and within booking window | Submission |
+| V4 | Clinic working days/hours; actual doctor availability | Submission / scheduling |
+| V5 | Required resources available for full slot; no double booking | Scheduling / confirmation |
+| V6 | Suitable specialty/facility | Scheduling |
+| V7 | No overlapping confirmed patient appointments | Scheduling / confirmation |
+| V8 | Confirmed appointment modification before cutoff | Cancellation / rescheduling |
+| V9 | No contradictory clinical answers (e.g. medication status/list) | Submission |
+| V10 | Triage consent and information confirmation | Submission |
+| V11 | Legal lifecycle transition | Every operation |
+
+Current provisional clinic policy: Monday–Saturday, 09:00–17:00, maximum 90 days ahead, cancellation cutoff 24 hours. These are existing development defaults, not confirmed production policy. Holiday calendars, specialty rules and individual availability remain pending. Existing phone validation assumes 10 digits; confirm regional policy before production.
+
+Acceptance: incomplete drafts persist; valid submission reaches VALIDATED; invalid submission returns all applicable errors and persists INVALID; corrected request retains reference; unauthorized access rejected; invalid request never reaches triage.
+
+### 7.2 Appointment lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> DRAFT
+    DRAFT --> SUBMITTED
+    SUBMITTED --> VALIDATED
+    SUBMITTED --> INVALID
+    INVALID --> DRAFT
+    VALIDATED --> UNDER_TRIAGE
+    UNDER_TRIAGE --> TRIAGE_PENDING
+    TRIAGE_PENDING --> UNDER_TRIAGE
+    UNDER_TRIAGE --> REFERRED_TO_CLINICAL_STAFF
+    UNDER_TRIAGE --> AWAITING_PROPOSAL
+    AWAITING_PROPOSAL --> AWAITING_PATIENT_RESPONSE
+    AWAITING_PATIENT_RESPONSE --> PROPOSAL_ACCEPTED
+    AWAITING_PATIENT_RESPONSE --> PROPOSAL_REJECTED
+    PROPOSAL_REJECTED --> AWAITING_PROPOSAL
+    PROPOSAL_ACCEPTED --> AWAITING_PROPOSAL: reservation failed
+    PROPOSAL_ACCEPTED --> CONFIRMED
+    CONFIRMED --> CANCELLED
+    CONFIRMED --> RESCHEDULED
+    CONFIRMED --> COMPLETED
+    CONFIRMED --> NO_SHOW
+```
+
+This reflects the discussed domain transitions, not a claim that every use case is exposed through APIs. Clinical referral resolution needs an approved workflow. Urgency bands are separate from appointment statuses. Preserve timestamps and reject illegal transitions. Terminal states are CANCELLED, RESCHEDULED, COMPLETED and NO_SHOW.
+
+## 8. AI triage (TRI)
+
+- TRI-01: Only validated requests enter triage. Create a separate TriageAssessment linked by appointment ID. Keep assessment state, result and audit metadata independent of Appointment.
+- TRI-02: Use a dedicated triage input DTO containing only necessary clinical information from the domain aggregate. Do not send names, email, phone, addresses, insurance, patient IDs or unrelated demographic attributes to the model. Free-text input must also be checked for identifying information. Use an approved provider and privacy controls before processing real patient data.
+- TRI-03: Proposed output includes urgency score (0–100), urgency band, suggested visit type, duration and required resources; retain clinically appropriate decision factors for authorized audit. Do not expose raw scores or AI reasoning to patients.
+- TRI-04: AI failure or malformed output results in pending/review, never automatic routine classification. Validate outputs and audit model/version, decision and timestamps. Use a mock engine before real AI integration.
+- TRI-05: Serious red flags (e.g. severe breathing difficulty, stroke symptoms, severe bleeding, chest pain) require safety escalation independent of score. Emergency guidance must tell patients not to wait for portal scheduling and to seek emergency assistance. Clinical review and validation are mandatory before real deployment.
+- TRI-06: AI must not diagnose, prescribe, confirm bookings or replace clinical judgment. Clinical referral is a handoff, not a completed clinical workflow.
+
+| Score | Band | Proposed action |
+|---|---|---|
+| 0–30 | ROUTINE | Standard scheduling |
+| 31–60 | SOON | Earliest suitable scheduling |
+| 61–80 | URGENT | Same-day if clinically appropriate and available; otherwise clinical referral |
+| 81–100 | EMERGENCY | Emergency guidance and clinical referral |
+
+These bands are project design proposals, not validated medical thresholds. Clinical governance must approve thresholds, escalation rules, model performance and fallback behavior before use with real patients.
+
+Acceptance: invalid requests never reach engine; input excludes unnecessary identifiers; valid output maps to expected workflow; failure remains pending; red flags override routine classification; audit record persists; no diagnosis or treatment recommendation is returned.
+
+## 9. Scheduling, proposals and reservations (SCH)
+
+- SCH-01: Determine eligible resources and slots using clinic policy, patient preferences, visit requirements and triage priority. Preferences are not guaranteed bookings.
+- SCH-02: ResourceReservation owns allocation lifecycle. Verify doctor/nurse/room/facility availability as required, for the entire slot. Prevent overlapping resource reservations and patient bookings even under concurrent requests.
+- SCH-03: Office staff can review eligible requests and propose a suitable future slot. AppointmentProposal remains an owned value object. A proposal is not a confirmed booking.
+- SCH-04: Patient can accept or reject a proposal and request another slot. Reject expired/past proposals. Proposal expiry and temporary hold policy require clarification.
+- SCH-05: Confirmation requires accepted proposal and successful matching reservation. Assign unique appointment number, reservation ID and confirmation timestamp. On reservation failure return to awaiting proposal. Coordinate writes atomically where possible.
+- SCH-06: Patient can view own upcoming and historical appointments, request status and confirmed details.
+
+Acceptance: incompatible or unavailable resources rejected; adjacent non-overlapping slots allowed; concurrent conflicting bookings cannot both succeed; acceptance alone does not confirm; confirmed appointment has matching reservation and unique number.
+
+## 10. Cancellation, rescheduling and attendance (LIFE)
+
+- LIFE-01: Eligible confirmed appointments may be cancelled before cutoff with a reason; release associated reservation and preserve history.
+- LIFE-02: Rescheduling links a replacement appointment. Preserve original booking until replacement is successfully confirmed; coordinate release and status changes. Verify same patient and replacement validity. Resolve overlap handling during replacement booking explicitly.
+- LIFE-03: Authorized staff mark completed or no-show only when timing and attendance rules allow. Do not automatically infer attendance from elapsed time.
+
+Acceptance: cutoff enforced; terminal states cannot be edited as drafts; cancellation releases resources; failed rescheduling does not lose original booking; historical records remain accessible.
+
+## 11. Insurance, billing and lab reports (REC)
+
+- REC-01: Patient can view own insurance information and request changes; authorized staff verify changes before approval. Exact policy fields and approval states require specification.
+- REC-02: Patient can view own bills and lab reports read-only. Do not expose other patients' records.
+- REC-03: Online payment, report downloads and clinical interpretation are outside initial scope.
+
+Acceptance: ownership enforced; patient cannot alter bill or lab report; insurance changes follow approved verification process.
+
+## 12. Notifications and administration (NOT)
+
+- NOT-01: In-portal notifications communicate request outcomes, proposals, confirmation, cancellation, rescheduling and reminders as applicable.
+- NOT-02: Patients see only own notifications. Avoid unnecessary clinical detail in notification text.
+- NOT-03: Administrator can configure reminder intervals. Exact defaults, delivery scheduling, read/unread behavior and duplicate prevention must be defined before implementation.
+
+Acceptance: relevant workflow events create appropriate notifications; reminders respect approved settings; unauthorized access denied; repeated processing does not create unintended duplicate reminders.
+
+## 13. API and frontend requirements
+
+Backend first; React later. Use request/response DTOs, input validation, consistent error responses and authenticated principal for identity. Do not serialize persistence entities directly. Map validation, access, not-found and concurrency errors appropriately; define exact API contracts in CURRENT_TASK.md before implementation. Appointment endpoints are not yet confirmed implemented. React must support session cookies and CSRF; configure CORS and cookie policy for the approved deployment topology. Do not weaken security to simplify frontend integration.
+
+## 14. Quality, privacy and testing
+
+- Unit tests for domain invariants, status transitions and validation; application tests for ownership and orchestration; PostgreSQL integration tests for mapping, transactions and concurrency; API tests for authentication and authorization.
+- Verify round trips for incomplete drafts, invalid requests, proposals and terminal states; preserve null/empty values, order, duplicates and timestamps.
+- Never log passwords, session tokens or unnecessary clinical data. Restrict access to sensitive records and audit data. Define retention, backup, encryption, audit and applicable healthcare/privacy compliance before production.
+- Use synthetic data and disposable test databases. Do not run destructive operations on real databases. Do not commit secrets.
+- A feature is complete only when its approved acceptance criteria pass, relevant tests pass and limitations are documented. No claim of clinical or production readiness based solely on software tests.
+
+## 15. Implementation baseline and sequence
+
+Status is based on prior project discussions and the user's Codex report, not independent inspection of the current repository. Verify against source and tests before updating PROGRESS.md.
+
+| Area | Reported status |
+|---|---|
+| Patient, Staff, UserAccount domain and provisioning | Implemented |
+| BCrypt, session login/logout, CSRF, roles | Implemented and manually tested |
+| Patient profile read/contact update | Implemented and manually tested |
+| Patient, Staff, UserAccount PostgreSQL adapters | Implementation previously guided; verify local completion/tests |
+| Appointment domain, value objects, validator, scheduling policy | Implemented |
+| Appointment request application service | Partial: valid submission transition pending |
+| Appointment PostgreSQL persistence | Codex reports completed; five disposable PostgreSQL integration tests passed |
+| Appointment API, triage, reservations, staff workflow | Planned or incomplete |
+| Insurance, billing, lab reports, notifications, React | Planned |
+
+Recommended next increments: complete appointment validation; appointment REST APIs and tests; TriageAssessment; mock triage; real AI integration after safety review; ResourceReservation and availability; staff proposals; acceptance and confirmation; cancellation/rescheduling; history; notifications; insurance/billing/lab reports; frontend. This sequence is adjustable with owner approval.
+
+## 16. Out of scope for initial release
+
+Public self-registration, online payments, medication refills, chat/messaging, email delivery, document downloads, localization, full EMR/clinical workflows, separate doctor/nurse portal, AI diagnosis or treatment recommendations. Do not introduce JWT or additional architectural frameworks without approval.
+
+## 17. Lightweight spec-driven development
+
+1. Read AGENTS.md, SPECIFICATION.md, PROGRESS.md and CURRENT_TASK.md.
+2. Inspect source and identify gaps against the current feature requirements.
+3. Propose a small implementation plan and acceptance tests; wait for approval.
+4. Implement only approved scope, preserving existing behavior and aggregate boundaries.
+5. Run relevant tests and report changes, assumptions, failures and limitations.
+6. Update PROGRESS.md only with verified results; review and commit changes.
+
+Open decisions must not be silently invented: original business requirements reconciliation, profile approval scope, clinic calendar/time zone and cutoff policy, clinical referral workflow, proposal expiration/holds, resource catalog and concurrency mechanism, AI provider and clinical validation, insurance/record schemas, notification defaults and production privacy/security requirements.

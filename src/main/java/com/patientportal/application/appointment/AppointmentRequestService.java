@@ -14,6 +14,7 @@ import com.patientportal.domain.identity.model.UserRole;
 
 import com.patientportal.domain.identity.repository.UserAccountRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -37,6 +38,7 @@ public class AppointmentRequestService {
         this.accountRepository = accountRepository;
     }
 
+    @Transactional
     public Appointment createDraft(AuthenticatedUser user) {
 
         ensurePatient(user);
@@ -97,6 +99,7 @@ public class AppointmentRequestService {
         return findOwnedAppointment(user, appointmentId);
     }
 
+    @Transactional
     public Appointment updateDraft(
             AuthenticatedUser user,
             String appointmentId,
@@ -126,6 +129,7 @@ public class AppointmentRequestService {
         return "REQ-" + UUID.randomUUID();
     }
 
+    @Transactional
     public Appointment submitRequest(
             AuthenticatedUser user,
             String appointmentId
@@ -133,7 +137,7 @@ public class AppointmentRequestService {
         Appointment appointment =
                 findOwnedAppointment(user, appointmentId);
 
-        ensureActiveAccount(user);
+        ensureActivePatientAccount(user);
 
         LocalDateTime currentTime = LocalDateTime.now();
 
@@ -155,13 +159,10 @@ public class AppointmentRequestService {
                         currentTime
                 );
 
-        if (!internalResult.isValid()
-                || !externalResult.isValid()) {
-
-            appointment.markInvalid(
-                    externalResult,
-                    currentTime
-            );
+        if (internalResult.isValid() && externalResult.isValid()) {
+            appointment.markValidated(externalResult, currentTime);
+        } else {
+            appointment.markInvalid(externalResult, currentTime);
         }
 
         appointmentRepository.save(appointment);
@@ -169,6 +170,7 @@ public class AppointmentRequestService {
         return appointment;
     }
 
+    @Transactional
     public Appointment reopenDraft(
             AuthenticatedUser user,
             String appointmentId
@@ -183,7 +185,7 @@ public class AppointmentRequestService {
         return appointment;
     }
 
-    private void ensureActiveAccount(AuthenticatedUser user) {
+    private void ensureActivePatientAccount(AuthenticatedUser user) {
 
         UserAccount account = accountRepository
                 .findById(user.accountId())
@@ -196,6 +198,14 @@ public class AppointmentRequestService {
         if (!account.canLogin()) {
             throw new AppointmentAccessDeniedException(
                     "Portal account is not active"
+            );
+        }
+
+        if (account.getHolderType() != AccountHolderType.PATIENT
+                || !account.getHolderId().equals(user.holderId())
+                || !account.hasRole(UserRole.PATIENT)) {
+            throw new AppointmentAccessDeniedException(
+                    "Portal account is not eligible for this patient"
             );
         }
     }

@@ -86,6 +86,42 @@ public class Appointment {
         );
     }
 
+    public static Appointment restore(AppointmentState state) {
+        Appointment appointment = new Appointment(
+                state.appointmentId(), state.patientId(), state.createdAt());
+        appointment.requestReference = state.requestReference();
+        appointment.appointmentNumber = state.appointmentNumber();
+        appointment.status = state.status();
+        appointment.intake = state.intake();
+        appointment.clinicalContext = state.clinicalContext();
+        appointment.preferences = state.preferences();
+        appointment.resourceRequirements = state.resourceRequirements();
+        appointment.triageConsent = state.triageConsent();
+        appointment.proposal = state.proposal();
+        appointment.updatedAt = state.updatedAt();
+        appointment.submittedAt = state.submittedAt();
+        appointment.confirmedAt = state.confirmedAt();
+        appointment.validationErrors = state.validationErrors();
+        appointment.reservationId = state.reservationId();
+        appointment.cancellationReason = state.cancellationReason();
+        appointment.cancelledAt = state.cancelledAt();
+        appointment.replacementAppointmentId = state.replacementAppointmentId();
+        appointment.rescheduledAt = state.rescheduledAt();
+        appointment.completedAt = state.completedAt();
+        appointment.noShowMarkedAt = state.noShowMarkedAt();
+        return appointment;
+    }
+
+    public AppointmentState snapshot() {
+        return new AppointmentState(
+                appointmentId, patientId, requestReference, appointmentNumber,
+                status, intake, clinicalContext, preferences, resourceRequirements,
+                triageConsent, proposal, createdAt, updatedAt, submittedAt,
+                confirmedAt, validationErrors, reservationId, cancellationReason,
+                cancelledAt, replacementAppointmentId, rescheduledAt, completedAt,
+                noShowMarkedAt);
+    }
+
     public void updateDraft(
             AppointmentIntake intake,
             ClinicalContext clinicalContext,
