@@ -56,7 +56,16 @@ public class AuthenticationService {
             return Optional.empty();
         }
 
-        // Confirm the account still refers to an existing, eligible holder.
+        return eligiblePrincipal(userAccount);
+    }
+
+    public Optional<AuthenticatedUser> resolveAccount(String accountId) {
+        return accountRepository.findById(accountId)
+                .filter(UserAccount::canLogin)
+                .flatMap(this::eligiblePrincipal);
+    }
+
+    private Optional<AuthenticatedUser> eligiblePrincipal(UserAccount userAccount) {
         if (!isHolderEligible(userAccount)) {
             return Optional.empty();
         }

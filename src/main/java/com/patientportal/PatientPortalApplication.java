@@ -9,6 +9,9 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
+
+import java.util.Arrays;
 
 @SpringBootApplication
 public class PatientPortalApplication {
@@ -22,12 +25,17 @@ public class PatientPortalApplication {
     }
 
     @Bean
+    @Profile("dev")
     CommandLineRunner initializeAccounts(
+            Environment environment,
             DemoPatientInitializer patientInitializer,
             DemoStaffInitializer staffInitializer,
             DemoAccountInitializer accountInitializer
     ) {
         return args -> {
+            if (!Arrays.asList(environment.getActiveProfiles()).contains("dev")) {
+                return;
+            }
 
             System.out.println("Initializing demo data...");
 

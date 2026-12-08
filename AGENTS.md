@@ -38,11 +38,13 @@ The project contains four primary layers:
 
 ## Security Rules
 
-- Use session-based authentication.
-- Preserve CSRF protection.
+- Use stateless JWT access tokens for the portal API. Sign with HS256 and expire tokens 15 minutes after issuance. Accept tokens only in the Authorization bearer header.
+- Configure the HS256 signing key externally. Require at least 32 random bytes. Fail startup if the key is missing or invalid, and keep keys and tokens out of source control and logs.
+- Use Spring Security's built-in bearer authentication. Do not add refresh tokens, token storage, new database tables, or custom JWT filters.
+- Reload and verify the current account and holder on protected requests. Preserve AuthenticatedUser, role-based access, and patient ownership checks. Keep JWT and Spring Security details outside the domain.
+- Preserve CSRF protection for cookie-authenticated endpoints. Scope any CSRF exemption to the stateless, header-only API.
 - Never store plaintext passwords.
 - Use BCrypt password hashing.
-- Do not introduce JWT unless explicitly requested.
 - Do not implement public self-registration.
 - Only established patients and authorized staff can receive portal accounts.
 - Enforce role-based authorization and patient data ownership.
@@ -64,7 +66,7 @@ The project contains four primary layers:
 ## Development Workflow
 
 - Read existing source code before implementing changes.
-- Read PROJECT_SPECIFICATION.md, PROGRESS.md and ROADMAP.md when available.
+- Read SPECIFICATION.md, PROGRESS.md and ROADMAP.md when available.
 - Verify documented progress against actual source code.
 - Do not rewrite existing working implementations unnecessarily.
 - Prefer simple, beginner-friendly solutions.

@@ -43,18 +43,20 @@ public class PortalAuthenticationProvider implements AuthenticationProvider {
                         )
                 );
 
-        List<SimpleGrantedAuthority> authorities = user.roles()
+        return UsernamePasswordAuthenticationToken.authenticated(
+                user,
+                null,
+                authoritiesFor(user)
+        );
+    }
+
+    static List<SimpleGrantedAuthority> authoritiesFor(AuthenticatedUser user) {
+        return user.roles()
                 .stream()
                 .map(role -> new SimpleGrantedAuthority(
                         "ROLE_" + role.name()
                 ))
                 .toList();
-
-        return UsernamePasswordAuthenticationToken.authenticated(
-                user,
-                null,
-                authorities
-        );
     }
 
     @Override
