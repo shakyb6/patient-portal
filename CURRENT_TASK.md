@@ -1,38 +1,29 @@
-# Persist TriageAssessment in PostgreSQL
+# Define the ResourceReservation Aggregate
 
-**Status** — Implemented and verified on 2026-12-09.
+**Status** — Implemented and verified on 2026-12-09. All 23 focused domain cases and all 177 Maven tests passed with zero failures, errors, or skips.
 
 ## Objective
 
-Implement PostgreSQL storage behind the existing `TriageAssessmentRepository`. Keep the assessment immutable and preserve its lifecycle state, optional score, and ordered audit history. Follow the current Appointment persistence pattern without changing either aggregate's workflow. [SPECIFICATION.md](SPECIFICATION.md) · [PROGRESS.md](PROGRESS.md)
+Add a separate, framework-independent `ResourceReservation` aggregate, a domain repository interface, and unit tests. This increment covers the reservation lifecycle in SCH-02 and the release operation needed by LIFE-01 and LIFE-02. [SPECIFICATION.md](SPECIFICATION.md) · [PROGRESS.md](PROGRESS.md)
 
-## Mapping
+`Appointment.confirm` already stores one reservation ID. `AppointmentProposal` carries the slot and selected doctor, nurse, room, and facility IDs. Keep both models and the existing appointment transitions intact. A reservation represents the resources allocated together for one appointment and one slot.
 
-| Data | Mapping |
-| --- | --- |
-| Assessment | A separate `TriageAssessmentJpaEntity` with assessment ID as the primary key, an indexed appointment ID, status stored as an enum string, a nullable urgency score, and a JPA `@Version` field. Appointment is referenced by ID. Multiple assessments may reference the same appointment. |
-| Result | Map a null score to an absent result. Map a stored score through `UrgencyScore` and `TriageResult`. Derive the urgency band after loading. A score of zero is a real result. |
-| Audit history | Map a persistence-only audit embeddable through `@ElementCollection` and `@OrderColumn`. Store event and optional reason as enum strings and preserve each `Instant`. Keep sub-microsecond precision using the same timestamp-plus-remainder approach as Appointment. The list position preserves order even when timestamps are equal. |
+## Domain model and invariants
 
-## Implementation plan
+- Put the aggregate and its repository interface in the domain layer, following the package structure used by TriageAssessment. Link to Appointment by ID and identify concrete resources by ID.
+- Reuse `TimeSlot` for the reservation interval and `ResourceType` for the existing resource categories. Store selected IDs in an immutable `Map<ResourceType, String>` with at most one ID per type, matching the shape of the current proposal. `ResourceRequirements` continues to describe required types. Matching those requirements and the accepted proposal belongs to booking coordination.
+- `reserve` creates a `RESERVED` reservation. Require nonblank reservation and appointment IDs, a non-null slot, at least one resource, non-null types, nonblank resource IDs, and a non-null reservation timestamp. Use `TimeSlot.isFuture` to require reservation strictly before the slot starts. Use caller-supplied `LocalDateTime` values, consistent with Appointment.
+- `release` transitions `RESERVED` to terminal `RELEASED`. Require a release timestamp at or after the reservation timestamp. A second release is rejected and cannot replace the original timestamp. The released result retains the same IDs, time slot, resource assignments, and reservation timestamp. Keep the aggregate immutable so callers cannot alter a reservation after creation.
+- Define `ResourceReservationRepository` with `save(ResourceReservation)` and `findById(String)` returning an `Optional`. Use the existing reservation ID on Appointment for future lookup. Defer additional queries until a use case needs them.
 
-1. Add `entity`, `mapper`, `repository`, and `adapter` packages under `infrastructure.persistence.postgres.triage`. Add the Spring Data JPA repository and implement the existing domain repository methods in the PostgreSQL adapter.
-2. Add a framework-independent restoration factory for `TriageAssessment`. Rehydrate an immutable assessment from the stored state and exact audit history. Preserve the domain invariants and keep the public lifecycle methods for live transitions. Loading must never replay transitions or append audit events.
-3. Use transactional reads while mapping audit history. For updates, follow Appointment's managed-entity pattern and require the load, domain transition, and save to run in the same transaction. Update the managed row and its audit collection so the version check rejects a competing writer instead of overwriting its state or history. Keep the JPA version in infrastructure. Detached read-then-save updates across transactions are outside this increment.
-4. Add focused integration tests against disposable PostgreSQL with synthetic data. Reuse the existing `APPOINTMENT_TEST_JDBC_URL` test configuration and isolated schema approach. Run the new tests and the full Maven suite, then record results in [PROGRESS.md](PROGRESS.md).
+## Scope
 
-## Constraints
-
-- Keep the existing domain repository contract and the boundaries of Appointment and TriageAssessment. Use separate JPA classes and a mapper. Keep Spring and JPA out of the domain.
-- Follow the current development schema approach for the new triage tables. Production migration tooling and backfill remain outside the increment.
-- Keep the current audit fields only. Application orchestration, appointment routing changes, patient or staff APIs, scoring engines, and new clinical audit policy remain outside this increment.
-- Follow [AGENTS.md](AGENTS.md) and wait for approval before modifying Java.
+Defer persistence and repository adapters, scheduling and slot selection, resource availability and cross-booking conflict checks, proposal matching and appointment confirmation, cancellation and rescheduling coordination, and APIs. Appointment retains its own cancellation cutoff.
 
 ## Acceptance criteria
 
-- [x] Create and load assessments through the existing domain repository. Unknown IDs produce empty results, and appointment lookup returns only assessments linked to that appointment, including multiple assessments when present.
-- [x] Fresh transactions restore `IN_PROGRESS`, `PENDING_REVIEW`, `COMPLETED`, and `REFERRED` with the correct IDs, result, and audit history. Scoreless states remain scoreless, and a completed zero score round-trips and derives its band.
-- [x] A start → pending review → retry → completion or referral history keeps its exact events, timestamps, and reason codes through save and reload. Equal timestamps retain insertion order and distinct sub-microsecond timestamps remain distinguishable.
-- [x] A reloaded assessment still enforces its lifecycle rules. Updating it appends the intended event once. Reads leave stored state and audit history untouched.
-- [x] In overlapping transactions the stale update fails with an optimistic-lock conflict and leaves no conflicting audit entries. The suite covers a change that appends audit entries while keeping the same status.
-- [x] The full Maven suite passed all 122 cases with zero failures, errors, or skips. This includes 8 new triage repository tests against disposable PostgreSQL 18.6 and 2 new domain restoration cases. [PROGRESS.md](PROGRESS.md)
+- [x] Domain tests cover successful reservation of one or multiple resource types for a valid future slot. The reservation starts in `RESERVED` with the supplied IDs, slot, assignments, and creation timestamp, and has no release timestamp.
+- [x] Tests reject missing or blank identifiers, missing slots, timestamp omissions, reservations at or after slot start, null or empty allocations, null resource types, and null or blank resource IDs.
+- [x] Tests verify the aggregate copies the supplied map and exposes immutable assignments.
+- [x] Tests verify that releasing at or after reservation time preserves all booking details and records the release timestamp. Earlier releases and repeated releases are rejected, and the original reserved object stays unchanged.
+- [x] The repository contract compiles with no adapter. The focused tests and full Maven suite passed, including existing PostgreSQL integration tests against disposable PostgreSQL 18.6. [PROGRESS.md](PROGRESS.md)

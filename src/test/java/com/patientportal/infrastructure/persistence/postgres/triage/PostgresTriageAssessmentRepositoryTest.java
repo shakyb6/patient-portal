@@ -1,5 +1,6 @@
 package com.patientportal.infrastructure.persistence.postgres.triage;
 
+import com.patientportal.application.triage.AppointmentTriageService;
 import com.patientportal.domain.triage.model.TriageAssessment;
 import com.patientportal.domain.triage.model.TriageAssessmentStatus;
 import com.patientportal.domain.triage.model.TriageAuditEvent;
@@ -8,10 +9,15 @@ import com.patientportal.domain.triage.model.TriageResult;
 import com.patientportal.domain.triage.model.UrgencyBand;
 import com.patientportal.domain.triage.model.UrgencyScore;
 import com.patientportal.domain.triage.repository.TriageAssessmentRepository;
+import com.patientportal.infrastructure.persistence.postgres.appointment.adapter.PostgresAppointmentRepository;
+import com.patientportal.infrastructure.persistence.postgres.appointment.entity.AppointmentJpaEntity;
+import com.patientportal.infrastructure.persistence.postgres.appointment.mapper.AppointmentMapper;
+import com.patientportal.infrastructure.persistence.postgres.appointment.repository.AppointmentJpaRepository;
 import com.patientportal.infrastructure.persistence.postgres.triage.adapter.PostgresTriageAssessmentRepository;
 import com.patientportal.infrastructure.persistence.postgres.triage.entity.TriageAssessmentJpaEntity;
 import com.patientportal.infrastructure.persistence.postgres.triage.mapper.TriageAssessmentMapper;
 import com.patientportal.infrastructure.persistence.postgres.triage.repository.TriageAssessmentJpaRepository;
+import com.patientportal.infrastructure.triage.MockTriageEngine;
 import jakarta.persistence.EntityManagerFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -166,8 +172,10 @@ class PostgresTriageAssessmentRepositoryTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableTransactionManagement
-    @EnableJpaRepositories(basePackageClasses = TriageAssessmentJpaRepository.class)
-    @Import({TriageAssessmentMapper.class, PostgresTriageAssessmentRepository.class})
+    @EnableJpaRepositories(basePackageClasses = {TriageAssessmentJpaRepository.class, AppointmentJpaRepository.class})
+    @Import({TriageAssessmentMapper.class, PostgresTriageAssessmentRepository.class,
+            AppointmentMapper.class, PostgresAppointmentRepository.class,
+            AppointmentTriageService.class, MockTriageEngine.class})
     static class Config {
         @Bean
         DataSource dataSource() {
@@ -186,7 +194,8 @@ class PostgresTriageAssessmentRepositoryTest {
 
             var factory = new LocalContainerEntityManagerFactoryBean();
             factory.setDataSource(source);
-            factory.setPackagesToScan(TriageAssessmentJpaEntity.class.getPackageName());
+            factory.setPackagesToScan(TriageAssessmentJpaEntity.class.getPackageName(),
+                    AppointmentJpaEntity.class.getPackageName());
             factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
             factory.setJpaPropertyMap(Map.of("hibernate.default_schema", schema, "hibernate.hbm2ddl.auto", "update",
                     "hibernate.hbm2ddl.halt_on_error", true));
