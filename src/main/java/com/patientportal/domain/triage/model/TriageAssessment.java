@@ -28,15 +28,59 @@ public final class TriageAssessment {
     }
 
     public static TriageAssessment start(String assessmentId, String appointmentId, Instant occurredAt) {
+        TriageAuditEntry entry = new TriageAuditEntry(TriageAuditEvent.STARTED, occurredAt, null);
+        return restore(assessmentId, appointmentId, TriageAssessmentStatus.IN_PROGRESS, null, List.of(entry));
+    }
+
+    public static TriageAssessment restore(
+            String assessmentId, String appointmentId, TriageAssessmentStatus status,
+            TriageResult result, List<TriageAuditEntry> auditHistory) {
         if (assessmentId == null || assessmentId.isBlank()) {
             throw new IllegalArgumentException("Assessment ID is required");
         }
         if (appointmentId == null || appointmentId.isBlank()) {
             throw new IllegalArgumentException("Appointment ID is required");
         }
-        TriageAuditEntry entry = new TriageAuditEntry(TriageAuditEvent.STARTED, occurredAt, null);
-        return new TriageAssessment(
-                assessmentId, appointmentId, TriageAssessmentStatus.IN_PROGRESS, null, List.of(entry));
+        Objects.requireNonNull(status, "Assessment status is required");
+        if ((status == TriageAssessmentStatus.COMPLETED) != (result != null)) {
+            throw new IllegalArgumentException("Only a completed assessment has a result");
+        }
+
+        List<TriageAuditEntry> history = List.copyOf(auditHistory);
+        if (history.isEmpty() || history.getFirst().event() != TriageAuditEvent.STARTED) {
+            throw new IllegalArgumentException("Audit history must begin with a start event");
+        }
+        TriageAssessmentStatus recordedStatus = TriageAssessmentStatus.IN_PROGRESS;
+        Instant lastTime = history.getFirst().occurredAt();
+        for (TriageAuditEntry entry : history.subList(1, history.size())) {
+            if (entry.occurredAt().isBefore(lastTime)) {
+                throw new IllegalArgumentException("Audit timestamps cannot move backward");
+            }
+            recordedStatus = statusAfter(recordedStatus, entry.event());
+            lastTime = entry.occurredAt();
+        }
+        if (status != recordedStatus) {
+            throw new IllegalArgumentException("Assessment status must match its audit history");
+        }
+        return new TriageAssessment(assessmentId, appointmentId, status, result, history);
+    }
+
+    private static TriageAssessmentStatus statusAfter(TriageAssessmentStatus current, TriageAuditEvent event) {
+        TriageAssessmentStatus next = switch (event) {
+            case STARTED -> null;
+            case MARKED_PENDING_REVIEW -> current == TriageAssessmentStatus.IN_PROGRESS
+                    ? TriageAssessmentStatus.PENDING_REVIEW : null;
+            case RETRIED -> current == TriageAssessmentStatus.PENDING_REVIEW
+                    ? TriageAssessmentStatus.IN_PROGRESS : null;
+            case COMPLETED -> current == TriageAssessmentStatus.IN_PROGRESS
+                    ? TriageAssessmentStatus.COMPLETED : null;
+            case REFERRED -> current == TriageAssessmentStatus.IN_PROGRESS
+                    || current == TriageAssessmentStatus.PENDING_REVIEW ? TriageAssessmentStatus.REFERRED : null;
+        };
+        if (next == null) {
+            throw new IllegalArgumentException("Invalid audit event " + event + " for status " + current);
+        }
+        return next;
     }
 
     public TriageAssessment markPendingReview(TriageReasonCode reasonCode, Instant occurredAt) {

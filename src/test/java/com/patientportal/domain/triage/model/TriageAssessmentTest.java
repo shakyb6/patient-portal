@@ -5,6 +5,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -39,6 +41,45 @@ class TriageAssessmentTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> TriageAssessment.start("assessment", "appointment", null))
                 .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    void restoreCopiesTheAuditHistoryAndRequiresStateAndResultToMatch() {
+        var history = new ArrayList<>(start().getAuditHistory());
+        TriageAssessment restored = TriageAssessment.restore(
+                "assessment", "appointment", TriageAssessmentStatus.IN_PROGRESS, null, history);
+        history.clear();
+        assertThat(restored.getAuditHistory()).hasSize(1);
+
+        assertThatThrownBy(() -> TriageAssessment.restore(
+                "assessment", "appointment", TriageAssessmentStatus.COMPLETED, null, restored.getAuditHistory()))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> TriageAssessment.restore(
+                "assessment", "appointment", TriageAssessmentStatus.IN_PROGRESS, RESULT, restored.getAuditHistory()))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> TriageAssessment.restore(
+                "assessment", "appointment", TriageAssessmentStatus.PENDING_REVIEW, null, restored.getAuditHistory()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void restoreRejectsInvalidAuditHistoryWithoutReplayingEvents() {
+        TriageAuditEntry started = start().getAuditHistory().getFirst();
+        TriageAuditEntry retryWithoutReview = new TriageAuditEntry(TriageAuditEvent.RETRIED, STARTED_AT, null);
+        TriageAuditEntry earlyReview = new TriageAuditEntry(
+                TriageAuditEvent.MARKED_PENDING_REVIEW, STARTED_AT.minusNanos(1), TriageReasonCode.REVIEW_REQUIRED);
+
+        assertThatThrownBy(() -> TriageAssessment.restore(
+                "assessment", "appointment", TriageAssessmentStatus.IN_PROGRESS, null, List.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> TriageAssessment.restore(
+                "assessment", "appointment", TriageAssessmentStatus.IN_PROGRESS, null,
+                List.of(started, retryWithoutReview)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> TriageAssessment.restore(
+                "assessment", "appointment", TriageAssessmentStatus.PENDING_REVIEW, null,
+                List.of(started, earlyReview)))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @ParameterizedTest

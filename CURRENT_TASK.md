@@ -1,55 +1,38 @@
-# Refactor Appointment for Visit-Type Routing
+# Persist TriageAssessment in PostgreSQL
 
-**Status** — Proposed. Java implementation approval is pending.
+**Status** — Implemented and verified on 2026-12-09.
 
 ## Objective
 
-Refactor Appointment and submission validation to separate symptom-based requests from planned service bookings under [SPECIFICATION.md](SPECIFICATION.md) §7–9. Preserve the existing patient REST contract, ownership checks, and aggregate boundaries. This increment defines the domain routing and prerequisites for later scoring and system allocation.
+Implement PostgreSQL storage behind the existing `TriageAssessmentRepository`. Keep the assessment immutable and preserve its lifecycle state, optional score, and ordered audit history. Follow the current Appointment persistence pattern without changing either aggregate's workflow. [SPECIFICATION.md](SPECIFICATION.md) · [PROGRESS.md](PROGRESS.md)
 
-## Verified baseline
+## Mapping
 
-- `AppointmentValidator` currently applies clinical-context, ML consent, and patient resource requirements to every visit type. `TriageConsent.isComplete()` requires both nullable flags to be true. External validation checks patient contact and clinic policy.
-- `Appointment.startTriage()` requires `VALIDATED`. The existing referral and proposal transitions require `UNDER_TRIAGE`. Proposal compatibility currently uses the resource requirements supplied with the draft.
-- `AppointmentDraftFields`, `AppointmentResponse`, and `UpdateAppointmentDraftCommand` already expose or carry optional symptom, clinical context, consent, and resource fields. PostgreSQL stores visit type, nullable consent flags, clinical data, and resource data with presence markers. The existing snapshot and mappings support incomplete drafts.
-
-## Proposed requirements
-
-| Visit path | Intake and validation | Routing after validation |
-| --- | --- | --- |
-| `CONSULTATION`, `FOLLOW_UP` | Collect symptoms, symptom duration, and clinical context. Apply the existing clinical-context checks for these types. Information confirmation is required. Affirmative ML consent is required at the ML-entry gate. | An eligible, consenting request may enter `UNDER_TRIAGE`. An approved clinical escalation may refer a symptom-based request independently of consent or score. The consent-declined or unanswered workflow remains open. |
-| `LAB`, `IMMUNIZATION`, `PROCEDURE` | Collect applicable service-booking data and information confirmation. Symptoms, symptom duration, and clinical context are optional. Validate and preserve them when supplied. Apply approved service eligibility checks. ML consent is inapplicable. | Once validated and eligible, move directly from `VALIDATED` to `AWAITING_PROPOSAL` for system allocation. Skip ML states and create no assessment result or placeholder score, even when optional clinical data is supplied. |
-
-- Keep common intake, patient contact, clinic-policy, and ownership checks. Missing intake or an unknown visit type cannot qualify for either path. For planned services, apply existing field and clinical consistency checks to supplied optional data without importing mandatory symptom-based fields. Preserve incomplete drafts and reference retention on correction.
-- Keep submission focused on validation and retain the existing `VALIDATED` or `INVALID` response. Apply routing through a separate guarded transition. Invalid requests cannot enter ML or allocation. Planned bookings need no separate clinical clearance. Keep symptom-based referral available without adding a separate clinical safety screening component, clearance flag, or generic screening step.
-- The system determines resource types and instances, duration, and slots for every visit type. Patient resource input stays optional and does not determine proposal compatibility. Test that proposal checks use system requirements and preserve booking invariants. Scheduler implementation is outside this increment.
-- Preserve the five patient routes, DTO field names and shapes, and JWT and ownership behavior. Save and return optional symptom and clinical data through the existing models and mappings. Existing historical records remain readable with their original values.
-- Persist visit type, consent and information confirmation separately, and existing lifecycle timestamps through the existing mappings. Apply ML consent only to consultation and follow-up. A consent value sent by a legacy client has no effect on planned-service validation or routing. Preserve null versus empty collections and optimistic locking. Future storage for additional eligibility, referral, or system-derived resource data requires separate approval.
-- Keep Appointment, TriageAssessment, and ResourceReservation separate. Reuse the existing visit types, value objects, validators, DTOs, and persistence mappings. Keep route checks in the existing domain and service code. This task adds no routing abstraction, ML integration, screening component, scheduling engine, API, or schema change.
-
-## Decisions to resolve before implementation
-
-| Area | Open decision |
+| Data | Mapping |
 | --- | --- |
-| Consent | Decide how an otherwise valid symptom-based request progresses when consent is unanswered or declined and what the patient sees. Both outcomes block ML entry. |
-| Service eligibility | Identify the required booking data and approve each planned service's eligibility rules, where they are checked, and how a failed check is returned. |
-| Clinical escalation | Approve who or what can refer a symptom-based request, the escalation triggers, and the handoff and resolution workflow. Preserve the existing referral capability while these details are decided. |
-| Audit and persistence | Decide where to record routing, applicable service eligibility results, and referral events. Approve reason codes, actor or source, timestamps, access and retention, and any schema changes for system-derived resources. |
+| Assessment | A separate `TriageAssessmentJpaEntity` with assessment ID as the primary key, an indexed appointment ID, status stored as an enum string, a nullable urgency score, and a JPA `@Version` field. Appointment is referenced by ID. Multiple assessments may reference the same appointment. |
+| Result | Map a null score to an absent result. Map a stored score through `UrgencyScore` and `TriageResult`. Derive the urgency band after loading. A score of zero is a real result. |
+| Audit history | Map a persistence-only audit embeddable through `@ElementCollection` and `@OrderColumn`. Store event and optional reason as enum strings and preserve each `Instant`. Keep sub-microsecond precision using the same timestamp-plus-remainder approach as Appointment. The list position preserves order even when timestamps are equal. |
 
-## Minimal implementation plan
+## Implementation plan
 
-1. Use the existing visit types to guard appointment transitions. Apply the existing field and clinical checks conditionally and separate information confirmation from the ML-entry consent gate.
-2. Keep request and response DTOs compatible. Reuse existing mappings to round-trip supplied optional data and preserve historical values. Apply only approved eligibility checks and record any deferred behavior.
-3. Add routing and validation tests for all five types. Run the existing HTTP and PostgreSQL suites with synthetic data and record results in [PROGRESS.md](PROGRESS.md).
+1. Add `entity`, `mapper`, `repository`, and `adapter` packages under `infrastructure.persistence.postgres.triage`. Add the Spring Data JPA repository and implement the existing domain repository methods in the PostgreSQL adapter.
+2. Add a framework-independent restoration factory for `TriageAssessment`. Rehydrate an immutable assessment from the stored state and exact audit history. Preserve the domain invariants and keep the public lifecycle methods for live transitions. Loading must never replay transitions or append audit events.
+3. Use transactional reads while mapping audit history. For updates, follow Appointment's managed-entity pattern and require the load, domain transition, and save to run in the same transaction. Update the managed row and its audit collection so the version check rejects a competing writer instead of overwriting its state or history. Keep the JPA version in infrastructure. Detached read-then-save updates across transactions are outside this increment.
+4. Add focused integration tests against disposable PostgreSQL with synthetic data. Reuse the existing `APPOINTMENT_TEST_JDBC_URL` test configuration and isolated schema approach. Run the new tests and the full Maven suite, then record results in [PROGRESS.md](PROGRESS.md).
+
+## Constraints
+
+- Keep the existing domain repository contract and the boundaries of Appointment and TriageAssessment. Use separate JPA classes and a mapper. Keep Spring and JPA out of the domain.
+- Follow the current development schema approach for the new triage tables. Production migration tooling and backfill remain outside the increment.
+- Keep the current audit fields only. Application orchestration, appointment routing changes, patient or staff APIs, scoring engines, and new clinical audit policy remain outside this increment.
+- Follow [AGENTS.md](AGENTS.md) and wait for approval before modifying Java.
 
 ## Acceptance criteria
 
-- [ ] All five visit types retain common validation and require information confirmation. Incomplete drafts still round-trip. Valid and invalid submissions keep their existing statuses and error responses.
-- [ ] Consultation and follow-up collect symptom fields and apply existing clinical-context validation. Only validated symptom-based requests with affirmative consent may enter ML. Declined and unanswered consent block ML entry.
-- [ ] Each planned service passes with applicable booking data and optional symptom and clinical fields omitted. Valid supplied optional data survives save and reload, including partial clinical context and null versus empty collections. Invalid supplied fields or inconsistent clinical answers are reported. An approved eligibility failure blocks allocation.
-- [ ] Each eligible and validated planned service can advance to system allocation without a clearance check, ML state, assessment result, or urgency score. Verify that optional clinical data and omitted, declined, or affirmative ML consent do not change that route. Invalid requests cannot be routed.
-- [ ] A symptom-based request can be referred through the approved escalation path even without ML consent or a score. The implementation adds no separate screening component.
-- [ ] System-determined resources, duration, and slots govern scheduling. Patient resource input does not decide proposal eligibility.
-- [ ] API paths, DTO fields, JWT, and ownership checks remain compatible. PostgreSQL tests verify nullable consent, omitted and supplied symptom data for planned services, preserved historical values, and the relevant routing status using the existing mappings.
-- [ ] Focused routing, HTTP, and PostgreSQL tests pass. Record results and any deferred decisions before closing the task.
-
-Wait for approval under [AGENTS.md](AGENTS.md) before modifying Java.
+- [x] Create and load assessments through the existing domain repository. Unknown IDs produce empty results, and appointment lookup returns only assessments linked to that appointment, including multiple assessments when present.
+- [x] Fresh transactions restore `IN_PROGRESS`, `PENDING_REVIEW`, `COMPLETED`, and `REFERRED` with the correct IDs, result, and audit history. Scoreless states remain scoreless, and a completed zero score round-trips and derives its band.
+- [x] A start → pending review → retry → completion or referral history keeps its exact events, timestamps, and reason codes through save and reload. Equal timestamps retain insertion order and distinct sub-microsecond timestamps remain distinguishable.
+- [x] A reloaded assessment still enforces its lifecycle rules. Updating it appends the intended event once. Reads leave stored state and audit history untouched.
+- [x] In overlapping transactions the stale update fails with an optimistic-lock conflict and leaves no conflicting audit entries. The suite covers a change that appends audit entries while keeping the same status.
+- [x] The full Maven suite passed all 122 cases with zero failures, errors, or skips. This includes 8 new triage repository tests against disposable PostgreSQL 18.6 and 2 new domain restoration cases. [PROGRESS.md](PROGRESS.md)
