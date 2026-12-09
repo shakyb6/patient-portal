@@ -1,29 +1,26 @@
-# Define the ResourceReservation Aggregate
+# Persist ResourceReservation in PostgreSQL
 
-**Status** — Implemented and verified on 2026-12-09. All 23 focused domain cases and all 177 Maven tests passed with zero failures, errors, or skips.
+**Status** — Implemented and verified on 2026-12-09. All 30 focused tests and all 184 Maven tests passed with zero failures, errors, or skips.
 
 ## Objective
 
-Add a separate, framework-independent `ResourceReservation` aggregate, a domain repository interface, and unit tests. This increment covers the reservation lifecycle in SCH-02 and the release operation needed by LIFE-01 and LIFE-02. [SPECIFICATION.md](SPECIFICATION.md) · [PROGRESS.md](PROGRESS.md)
+Persist the existing immutable `ResourceReservation` through its domain repository contract. The model already owns the reserve and release rules and links to Appointment by ID. The previous increment passed 23 reservation domain cases and all 177 Maven tests, including the existing PostgreSQL integration suites. [SPECIFICATION.md](SPECIFICATION.md) · [PROGRESS.md](PROGRESS.md)
 
-`Appointment.confirm` already stores one reservation ID. `AppointmentProposal` carries the slot and selected doctor, nurse, room, and facility IDs. Keep both models and the existing appointment transitions intact. A reservation represents the resources allocated together for one appointment and one slot.
+## Implementation
 
-## Domain model and invariants
-
-- Put the aggregate and its repository interface in the domain layer, following the package structure used by TriageAssessment. Link to Appointment by ID and identify concrete resources by ID.
-- Reuse `TimeSlot` for the reservation interval and `ResourceType` for the existing resource categories. Store selected IDs in an immutable `Map<ResourceType, String>` with at most one ID per type, matching the shape of the current proposal. `ResourceRequirements` continues to describe required types. Matching those requirements and the accepted proposal belongs to booking coordination.
-- `reserve` creates a `RESERVED` reservation. Require nonblank reservation and appointment IDs, a non-null slot, at least one resource, non-null types, nonblank resource IDs, and a non-null reservation timestamp. Use `TimeSlot.isFuture` to require reservation strictly before the slot starts. Use caller-supplied `LocalDateTime` values, consistent with Appointment.
-- `release` transitions `RESERVED` to terminal `RELEASED`. Require a release timestamp at or after the reservation timestamp. A second release is rejected and cannot replace the original timestamp. The released result retains the same IDs, time slot, resource assignments, and reservation timestamp. Keep the aggregate immutable so callers cannot alter a reservation after creation.
-- Define `ResourceReservationRepository` with `save(ResourceReservation)` and `findById(String)` returning an `Optional`. Use the existing reservation ID on Appointment for future lookup. Defer additional queries until a use case needs them.
+1. **Restore domain state.** Add a framework-independent restoration factory that shares validation with the existing aggregate operations. Restore IDs, `TimeSlot`, the immutable `Map<ResourceType, String>`, and the reservation and optional release timestamps directly. Derive `RESERVED` or `RELEASED` from the release timestamp as the aggregate does today. Validate historical timestamps against each other and the stored slot.
+2. **Map the aggregate relationally.** Add a separate JPA entity, Spring Data repository, mapper, and adapter under `infrastructure.persistence.postgres.reservation`, using the existing `entity`, `repository`, `mapper`, and `adapter` layout. Store reservation and appointment IDs on the reservation row and allocations in an `@ElementCollection` table keyed by reservation ID and resource type. Map `ResourceType` as a string and store the concrete resource ID as the map value. Use the existing embedded timestamp pattern with microseconds and a nanosecond remainder for slot start, slot end, reservation time, and optional release time. Use the release timestamp as the stored lifecycle state.
+3. **Implement `save` and `findById`.** Map to the domain inside a read transaction so the resource collection is available. On insert, persist the complete snapshot. On update, keep the appointment ID, slot, resource assignments, and reservation timestamp fixed. Allow a release to be recorded once. An identical save is harmless, and an older reserved snapshot or a different release timestamp must be rejected once a release is stored.
+4. **Protect updates with optimistic locking.** Use JPA `@Version` on the reservation row and follow the existing load, change, and save pattern within one transaction. Verify that two overlapping release transactions cannot overwrite each other. Keep the version in infrastructure.
 
 ## Scope
 
-Defer persistence and repository adapters, scheduling and slot selection, resource availability and cross-booking conflict checks, proposal matching and appointment confirmation, cancellation and rescheduling coordination, and APIs. Appointment retains its own cancellation cutoff.
+Use the existing domain repository methods. Scheduling, slot selection, availability and cross-booking checks, proposal matching, booking or cancellation coordination, and APIs are deferred. Verification used synthetic data and disposable PostgreSQL 18.6.
 
 ## Acceptance criteria
 
-- [x] Domain tests cover successful reservation of one or multiple resource types for a valid future slot. The reservation starts in `RESERVED` with the supplied IDs, slot, assignments, and creation timestamp, and has no release timestamp.
-- [x] Tests reject missing or blank identifiers, missing slots, timestamp omissions, reservations at or after slot start, null or empty allocations, null resource types, and null or blank resource IDs.
-- [x] Tests verify the aggregate copies the supplied map and exposes immutable assignments.
-- [x] Tests verify that releasing at or after reservation time preserves all booking details and records the release timestamp. Earlier releases and repeated releases are rejected, and the original reserved object stays unchanged.
-- [x] The repository contract compiles with no adapter. The focused tests and full Maven suite passed, including existing PostgreSQL integration tests against disposable PostgreSQL 18.6. [PROGRESS.md](PROGRESS.md)
+- [x] Both `RESERVED` and `RELEASED` round trip through PostgreSQL, preserving both IDs, the complete slot, single and multiple resource assignments, and the presence or absence of the release timestamp. Unknown IDs return an empty result.
+- [x] Slot start and end, reservation time, and release time round trip at exact nanosecond precision. A historical reservation restores successfully, and the restoration factory rejects a persisted release timestamp before the reservation timestamp.
+- [x] Loading, releasing, saving, and reloading the same reservation preserves its original booking fields and resource mappings. Repeated identical saves leave the stored result intact. Changes to immutable fields, stale reserved snapshots, and attempts to replace the release timestamp are rejected.
+- [x] In two overlapping PostgreSQL transactions that load the same reserved row and attempt different releases, one commits and the other fails with an optimistic-lock conflict. Reloading returns the winning release with the original resource assignments.
+- [x] The focused reservation tests and the full Maven suite passed with `APPOINTMENT_TEST_JDBC_URL` set to disposable PostgreSQL. [PROGRESS.md](PROGRESS.md)

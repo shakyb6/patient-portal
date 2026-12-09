@@ -31,6 +31,13 @@ public final class ResourceReservation {
             String reservationId, String appointmentId, TimeSlot timeSlot,
             Map<ResourceType, String> resourceIds, LocalDateTime reservedAt
     ) {
+        return restore(reservationId, appointmentId, timeSlot, resourceIds, reservedAt, null);
+    }
+
+    public static ResourceReservation restore(
+            String reservationId, String appointmentId, TimeSlot timeSlot,
+            Map<ResourceType, String> resourceIds, LocalDateTime reservedAt, LocalDateTime releasedAt
+    ) {
         if (reservationId == null || reservationId.isBlank()) {
             throw new IllegalArgumentException("Reservation ID is required");
         }
@@ -51,18 +58,25 @@ public final class ResourceReservation {
                 throw new IllegalArgumentException("Each allocation requires a resource type and ID");
             }
         });
+        if (releasedAt != null) {
+            validateReleaseTime(reservedAt, releasedAt);
+        }
         return new ResourceReservation(reservationId, appointmentId, timeSlot,
-                Map.copyOf(resourceIds), reservedAt, null);
+                Map.copyOf(resourceIds), reservedAt, releasedAt);
     }
 
     public ResourceReservation release(LocalDateTime releasedAt) {
         if (this.releasedAt != null) {
             throw new IllegalStateException("Reservation has already been released");
         }
+        validateReleaseTime(reservedAt, releasedAt);
+        return new ResourceReservation(reservationId, appointmentId, timeSlot, resourceIds, reservedAt, releasedAt);
+    }
+
+    private static void validateReleaseTime(LocalDateTime reservedAt, LocalDateTime releasedAt) {
         if (releasedAt == null || releasedAt.isBefore(reservedAt)) {
             throw new IllegalArgumentException("Release timestamp must be at or after the reservation timestamp");
         }
-        return new ResourceReservation(reservationId, appointmentId, timeSlot, resourceIds, reservedAt, releasedAt);
     }
 
     public String getReservationId() {

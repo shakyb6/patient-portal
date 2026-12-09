@@ -3,11 +3,17 @@
 
 # Patient Portal Progress
 
+## Resource reservation PostgreSQL persistence verified on 2026-12-09
+
+- Added a separate JPA entity, mapper, Spring Data repository, and PostgreSQL adapter behind the existing domain repository interface. PostgreSQL stores one allocation row per reservation and resource type. The framework-independent restoration factory validates stored state and restores immutable resource assignments.
+- Reserved and released reservations round trip with exact slot, reservation, and release timestamps. The adapter preserves booking details, permits identical saves, and rejects attempts to remove or replace a stored release. Optimistic locking protects overlapping releases of the same reservation.
+- The 30 focused tests passed, including 7 new PostgreSQL integration cases. The full `mvn test` run against disposable PostgreSQL 18.6 passed all 184 cases with zero failures, errors, or skips. Scheduling, availability, double-booking prevention, booking coordination, and APIs remain pending. [CURRENT_TASK.md](CURRENT_TASK.md)
+
 ## Resource reservation domain verified on 2026-12-09
 
 - Added the immutable `ResourceReservation` aggregate and a domain repository contract with `save` and `findById`. A reservation links to its appointment by ID and reuses `TimeSlot` and `ResourceType` to record one concrete ID per allocated type.
 - Reservations require a future slot and at least one valid allocation. Release creates a new terminal state and retains the original booking details. The tests cover defensive copying, reservation and release time boundaries, and repeated release rejection.
-- All 23 focused domain cases passed. The full `mvn test` run passed all 177 cases with zero failures, errors, or skips, including the existing integration tests against disposable PostgreSQL 18.6. Reservation persistence, scheduling, availability and conflict checks, appointment coordination, and APIs remain pending. [CURRENT_TASK.md](CURRENT_TASK.md)
+- All 23 focused domain cases passed. The full `mvn test` run passed all 177 cases with zero failures, errors, or skips, including the existing integration tests against disposable PostgreSQL 18.6. [ResourceReservationTest.java](src/test/java/com/patientportal/domain/reservation/model/ResourceReservationTest.java)
 
 ## Mock triage orchestration verified on 2026-12-09
 
@@ -99,7 +105,7 @@ Compared [SPECIFICATION.md](SPECIFICATION.md), [AGENTS.md](AGENTS.md), and [CURR
 
 - **Further appointment and staff APIs (§§9–10, 13).** Appointment lists and history, proposal responses, and authorized staff workflows remain pending.
 - **Trained ML and clinical handoff (TRI-01–06).** The internal mock workflow and assessment persistence are verified. Approved clinical inputs and privacy checks for real inference, trained model integration, and the clinical escalation and handoff workflow remain pending.
-- **Resource reservation integration (SCH, LIFE).** The aggregate and repository interface are verified. A persistence adapter and booking coordination remain pending, including conflict prevention under concurrent bookings.
+- **Resource reservation integration (SCH, LIFE).** The aggregate and PostgreSQL adapter are verified. Booking coordination and conflict prevention across reservations remain pending.
 - **Records and notifications (REC, NOT).** InsurancePolicy, Bill, LabReport, Notification, their access-controlled workflows, and reminder administration are pending.
 - **Frontend and deployment (§§3, 13–14).** React, deployment CORS settings, controlled schema migrations, and production privacy and clinical readiness checks are pending.
 
