@@ -376,6 +376,7 @@ public class Appointment {
     public void startTriage(LocalDateTime currentTime) {
 
         ensureStatus(AppointmentStatus.VALIDATED);
+        ensureMlTriageEligible();
         ensureValidUpdateTime(currentTime);
 
         this.status = AppointmentStatus.UNDER_TRIAGE;
@@ -396,6 +397,7 @@ public class Appointment {
     public void retryTriage(LocalDateTime currentTime) {
 
         ensureStatus(AppointmentStatus.TRIAGE_PENDING);
+        ensureMlTriageEligible();
         ensureValidUpdateTime(currentTime);
 
         this.status = AppointmentStatus.UNDER_TRIAGE;
@@ -406,7 +408,9 @@ public class Appointment {
             LocalDateTime currentTime
     ) {
 
-        ensureStatus(AppointmentStatus.UNDER_TRIAGE);
+        if (status != AppointmentStatus.VALIDATED || !hasDeclinedMlTriage()) {
+            ensureStatus(AppointmentStatus.UNDER_TRIAGE);
+        }
         ensureValidUpdateTime(currentTime);
 
         this.status =
@@ -419,11 +423,33 @@ public class Appointment {
             LocalDateTime currentTime
     ) {
 
-        ensureStatus(AppointmentStatus.UNDER_TRIAGE);
+        VisitType visitType = visitType();
+        if (status != AppointmentStatus.VALIDATED || visitType == null || visitType.usesMlTriage()) {
+            ensureStatus(AppointmentStatus.UNDER_TRIAGE);
+        }
         ensureValidUpdateTime(currentTime);
 
         this.status = AppointmentStatus.AWAITING_PROPOSAL;
         this.updatedAt = currentTime;
+    }
+
+    public boolean hasDeclinedMlTriage() {
+        VisitType visitType = visitType();
+        return visitType != null && visitType.usesMlTriage()
+                && triageConsent != null && Boolean.FALSE.equals(triageConsent.automatedTriageAccepted());
+    }
+
+    private VisitType visitType() {
+        return intake == null ? null : intake.visitType();
+    }
+
+    private void ensureMlTriageEligible() {
+        VisitType visitType = visitType();
+        if (visitType == null || !visitType.usesMlTriage()
+                || triageConsent == null || !triageConsent.isComplete()) {
+            throw new AppointmentStatusConflictException(
+                    "ML triage requires an eligible visit type and affirmative consent");
+        }
     }
 
     public void proposeAppointment(

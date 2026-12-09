@@ -218,6 +218,128 @@ class PostgresAppointmentRepositoryTest {
     }
 
     @ParameterizedTest
+    @CsvSource(nullValues = "UNANSWERED", value = {
+            "CONSULTATION, true, VALIDATED",
+            "CONSULTATION, UNANSWERED, VALIDATED",
+            "CONSULTATION, false, REFERRED_TO_CLINICAL_STAFF",
+            "FOLLOW_UP, true, VALIDATED",
+            "FOLLOW_UP, UNANSWERED, VALIDATED",
+            "FOLLOW_UP, false, REFERRED_TO_CLINICAL_STAFF"
+    })
+    void verifiesConsentRoutingForSymptomBasedRequests(
+            VisitType visitType, Boolean consent, AppointmentStatus expected) {
+        AuthenticatedUser owner = activePatient("0123456789");
+        String appointmentId = service.createDraft(owner).getAppointmentId();
+        service.updateDraft(owner, appointmentId, submissionDetails(
+                new AppointmentIntake(visitType, "Synthetic visit", null, null),
+                new ClinicalContext(30, null, null, false, null, null), new TriageConsent(consent, true)));
+
+        Appointment submitted = service.submitRequest(owner, appointmentId);
+
+        assertThat(submitted.getStatus()).isEqualTo(expected);
+        assertThat(submitted.getValidationErrors()).isEmpty();
+        assertRoundTrip(submitted);
+        LocalDateTime time = submitted.getUpdatedAt();
+        assertThatThrownBy(() -> submitted.markReadyForProposal(time)).isInstanceOf(IllegalStateException.class);
+        if (Boolean.TRUE.equals(consent)) {
+            submitted.startTriage(time);
+            assertThat(submitted.getStatus()).isEqualTo(AppointmentStatus.UNDER_TRIAGE);
+            submitted.markTriagePending(time);
+            submitted.retryTriage(time);
+            submitted.referToClinicalStaff(time);
+            assertThat(submitted.getStatus()).isEqualTo(AppointmentStatus.REFERRED_TO_CLINICAL_STAFF);
+        } else {
+            assertThatThrownBy(() -> submitted.startTriage(time)).isInstanceOf(IllegalStateException.class);
+            assertThat(submitted.getStatus()).isEqualTo(expected);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "UNANSWERED", value = {
+            "LAB, UNANSWERED", "LAB, false", "LAB, true",
+            "IMMUNIZATION, UNANSWERED", "IMMUNIZATION, false", "IMMUNIZATION, true",
+            "PROCEDURE, UNANSWERED", "PROCEDURE, false", "PROCEDURE, true"
+    })
+    void plannedServicesCanBypassTriageAndRetainOptionalClinicalData(VisitType visitType, Boolean consent) {
+        AuthenticatedUser owner = activePatient("0123456789");
+        String appointmentId = service.createDraft(owner).getAppointmentId();
+        AppointmentIntake intake = new AppointmentIntake(visitType, "Synthetic planned visit",
+                consent == null ? null : "Synthetic symptom", consent == null ? null : "Synthetic duration");
+        ClinicalContext clinical = consent == null ? null
+                : new ClinicalContext(null, null, List.of(), null, null, List.of("synthetic allergy"));
+        service.updateDraft(owner, appointmentId, submissionDetails(intake, clinical, new TriageConsent(consent, true)));
+
+        Appointment submitted = service.submitRequest(owner, appointmentId);
+
+        assertThat(submitted.getStatus()).isEqualTo(AppointmentStatus.VALIDATED);
+        assertThat(submitted.getIntake()).isEqualTo(intake);
+        assertThat(submitted.getClinicalContext()).isEqualTo(clinical);
+        assertThat(submitted.getResourceRequirements()).isNull();
+        assertRoundTrip(submitted);
+        LocalDateTime time = submitted.getUpdatedAt();
+        assertThatThrownBy(() -> submitted.startTriage(time)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> submitted.referToClinicalStaff(time)).isInstanceOf(IllegalStateException.class);
+        submitted.markReadyForProposal(time);
+        assertThat(submitted.getStatus()).isEqualTo(AppointmentStatus.AWAITING_PROPOSAL);
+        repository.save(submitted);
+        assertRoundTrip(submitted);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = VisitType.class, names = {"LAB", "IMMUNIZATION", "PROCEDURE"})
+    void plannedServicesRejectInconsistentOptionalClinicalData(VisitType visitType) {
+        AuthenticatedUser owner = activePatient("0123456789");
+        String appointmentId = service.createDraft(owner).getAppointmentId();
+        service.updateDraft(owner, appointmentId, submissionDetails(
+                new AppointmentIntake(visitType, "Synthetic planned visit", null, null),
+                new ClinicalContext(null, null, null, false, List.of("synthetic medication"), null),
+                new TriageConsent(false, true)));
+
+        Appointment submitted = service.submitRequest(owner, appointmentId);
+
+        assertThat(submitted.getStatus()).isEqualTo(AppointmentStatus.INVALID);
+        assertThat(submitted.getValidationErrors()).extracting(ValidationError::field)
+                .containsExactly("currentMedications");
+        assertThatThrownBy(() -> submitted.markReadyForProposal(submitted.getUpdatedAt()))
+                .isInstanceOf(IllegalStateException.class);
+        assertRoundTrip(submitted);
+    }
+
+    @ParameterizedTest
+    @EnumSource(VisitType.class)
+    void informationConfirmationRemainsRequiredForEveryVisitType(VisitType visitType) {
+        AuthenticatedUser owner = activePatient("0123456789");
+        String appointmentId = service.createDraft(owner).getAppointmentId();
+        service.updateDraft(owner, appointmentId, submissionDetails(
+                new AppointmentIntake(visitType, "Synthetic visit", null, null),
+                new ClinicalContext(30, null, null, false, null, null), new TriageConsent(false, null)));
+
+        Appointment submitted = service.submitRequest(owner, appointmentId);
+
+        assertThat(submitted.getStatus()).isEqualTo(AppointmentStatus.INVALID);
+        assertThat(submitted.getValidationErrors()).extracting(ValidationError::field)
+                .containsExactly("triageConsent");
+        assertRoundTrip(submitted);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = VisitType.class, names = {"CONSULTATION", "FOLLOW_UP"})
+    void symptomBasedRequestsStillRequireClinicalContext(VisitType visitType) {
+        AuthenticatedUser owner = activePatient("0123456789");
+        String appointmentId = service.createDraft(owner).getAppointmentId();
+        service.updateDraft(owner, appointmentId, submissionDetails(
+                new AppointmentIntake(visitType, "Synthetic visit", null, null),
+                null, new TriageConsent(true, true)));
+
+        Appointment submitted = service.submitRequest(owner, appointmentId);
+
+        assertThat(submitted.getStatus()).isEqualTo(AppointmentStatus.INVALID);
+        assertThat(submitted.getValidationErrors()).extracting(ValidationError::field)
+                .containsExactly("clinicalContext");
+        assertRoundTrip(submitted);
+    }
+
+    @ParameterizedTest
     @CsvSource({
             "false, true, reasonForVisit",
             "true, false, phoneNumber",
@@ -340,13 +462,16 @@ class PostgresAppointmentRepositoryTest {
     }
 
     private static UpdateAppointmentDraftCommand submissionDetails(String reason) {
+        return submissionDetails(new AppointmentIntake(VisitType.CONSULTATION, reason, null, null),
+                new ClinicalContext(30, null, List.of(), false, List.of(), List.of()), new TriageConsent(true, true));
+    }
+
+    private static UpdateAppointmentDraftCommand submissionDetails(
+            AppointmentIntake intake, ClinicalContext clinical, TriageConsent consent) {
         LocalDate date = LocalDate.now().plusDays(7).with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
-        return new UpdateAppointmentDraftCommand(
-                new AppointmentIntake(VisitType.CONSULTATION, reason, null, null),
-                new ClinicalContext(30, null, List.of(), false, List.of(), List.of()),
+        return new UpdateAppointmentDraftCommand(intake, clinical,
                 new AppointmentPreferences(null, null, date, LocalTime.of(10, 0), LocalTime.of(10, 30)),
-                new ResourceRequirements(Set.of(ResourceType.DOCTOR)),
-                new TriageConsent(true, true));
+                null, consent);
     }
 
     @Test

@@ -161,6 +161,9 @@ public class AppointmentRequestService {
 
         if (internalResult.isValid() && externalResult.isValid()) {
             appointment.markValidated(externalResult, currentTime);
+            if (appointment.hasDeclinedMlTriage()) {
+                appointment.referToClinicalStaff(currentTime);
+            }
         } else {
             appointment.markInvalid(externalResult, currentTime);
         }

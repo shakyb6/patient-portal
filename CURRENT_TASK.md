@@ -1,53 +1,55 @@
-# Expose Patient Appointment Requests over REST
+# Refactor Appointment for Visit-Type Routing
 
-**Status** — Implemented and verified on 2026-12-08.
-
-## Prerequisite verification
-
-Appointment request validation is complete at the application-service level. `submitRequest()` checks ownership and active patient-account eligibility, runs both validators, and persists either `VALIDATED` or `INVALID` with the validation errors. The owner can reopen an invalid request, correct it, and resubmit with the same reference. The existing domain guard rejects triage for invalid requests.
-
-The appointment submission and correction workflow was verified against disposable PostgreSQL 18.6. [SPECIFICATION.md](SPECIFICATION.md) records the completed validation and REST work. Doctor availability, scheduling, and historical `SUBMITTED` requests remain outside this increment.
+**Status** — Proposed. Java implementation approval is pending.
 
 ## Objective
 
-Expose the existing patient-owned request workflow described in SPECIFICATION.md §7 (APT-01–06) and follow the API rules in §13. Patients can create, read, edit, submit, and reopen one request at a time.
+Refactor Appointment and submission validation to separate symptom-based requests from planned service bookings under [SPECIFICATION.md](SPECIFICATION.md) §7–9. Preserve the existing patient REST contract, ownership checks, and aggregate boundaries. This increment defines the domain routing and prerequisites for later scoring and system allocation.
 
-## HTTP contract
+## Verified baseline
 
-All routes require the existing JWT bearer authentication and the `PATIENT` role.
+- `AppointmentValidator` currently applies clinical-context, ML consent, and patient resource requirements to every visit type. `TriageConsent.isComplete()` requires both nullable flags to be true. External validation checks patient contact and clinic policy.
+- `Appointment.startTriage()` requires `VALIDATED`. The existing referral and proposal transitions require `UNDER_TRIAGE`. Proposal compatibility currently uses the resource requirements supplied with the draft.
+- `AppointmentDraftFields`, `AppointmentResponse`, and `UpdateAppointmentDraftCommand` already expose or carry optional symptom, clinical context, consent, and resource fields. PostgreSQL stores visit type, nullable consent flags, clinical data, and resource data with presence markers. The existing snapshot and mappings support incomplete drafts.
 
-| Method and path | Application service | Success response |
+## Proposed requirements
+
+| Visit path | Intake and validation | Routing after validation |
 | --- | --- | --- |
-| `POST /api/patient/appointments` | `createDraft` | `201 Created` with a `Location` header and the new `DRAFT` response. No request body is needed. |
-| `GET /api/patient/appointments/{id}` | `getMyAppointment` | `200 OK` with the patient's request and its current status. |
-| `PUT /api/patient/appointments/{id}` | `updateDraft` | `200 OK` with the updated draft. The body replaces the editable draft fields and may be incomplete. |
-| `POST /api/patient/appointments/{id}/submit` | `submitRequest` | `200 OK` with `VALIDATED` or `INVALID`. An invalid submission is saved and the response includes its field errors. |
-| `POST /api/patient/appointments/{id}/reopen` | `reopenDraft` | `200 OK` with the reopened `DRAFT`, the same reference, and cleared validation errors. |
+| `CONSULTATION`, `FOLLOW_UP` | Collect symptoms, symptom duration, and clinical context. Apply the existing clinical-context checks for these types. Information confirmation is required. Affirmative ML consent is required at the ML-entry gate. | An eligible, consenting request may enter `UNDER_TRIAGE`. An approved clinical escalation may refer a symptom-based request independently of consent or score. The consent-declined or unanswered workflow remains open. |
+| `LAB`, `IMMUNIZATION`, `PROCEDURE` | Collect applicable service-booking data and information confirmation. Symptoms, symptom duration, and clinical context are optional. Validate and preserve them when supplied. Apply approved service eligibility checks. ML consent is inapplicable. | Once validated and eligible, move directly from `VALIDATED` to `AWAITING_PROPOSAL` for system allocation. Skip ML states and create no assessment result or placeholder score, even when optional clinical data is supplied. |
 
-## Requirements and constraints
+- Keep common intake, patient contact, clinic-policy, and ownership checks. Missing intake or an unknown visit type cannot qualify for either path. For planned services, apply existing field and clinical consistency checks to supplied optional data without importing mandatory symptom-based fields. Preserve incomplete drafts and reference retention on correction.
+- Keep submission focused on validation and retain the existing `VALIDATED` or `INVALID` response. Apply routing through a separate guarded transition. Invalid requests cannot enter ML or allocation. Planned bookings need no separate clinical clearance. Keep symptom-based referral available without adding a separate clinical safety screening component, clearance flag, or generic screening step.
+- The system determines resource types and instances, duration, and slots for every visit type. Patient resource input stays optional and does not determine proposal compatibility. Test that proposal checks use system requirements and preserve booking invariants. Scheduler implementation is outside this increment.
+- Preserve the five patient routes, DTO field names and shapes, and JWT and ownership behavior. Save and return optional symptom and clinical data through the existing models and mappings. Existing historical records remain readable with their original values.
+- Persist visit type, consent and information confirmation separately, and existing lifecycle timestamps through the existing mappings. Apply ML consent only to consultation and follow-up. A consent value sent by a legacy client has no effect on planned-service validation or routing. Preserve null versus empty collections and optimistic locking. Future storage for additional eligibility, referral, or system-derived resource data requires separate approval.
+- Keep Appointment, TriageAssessment, and ResourceReservation separate. Reuse the existing visit types, value objects, validators, DTOs, and persistence mappings. Keep route checks in the existing domain and service code. This task adds no routing abstraction, ML integration, screening component, scheduling engine, API, or schema change.
 
-- Add a thin controller that passes `@AuthenticationPrincipal AuthenticatedUser` to `AppointmentRequestService`. Derive ownership from that principal. Requests accept no patient ID or account ID as the owner.
-- Map the draft request DTO to the existing `UpdateAppointmentDraftCommand` and its five input groups: intake, clinical context, preferences, resource requirements, and triage consent. Preserve missing values and the distinction between null and empty collections. Keep submission validation in the existing validators.
-- Map the aggregate to a patient-facing response DTO with the appointment ID, status, request reference, creation/update/submission timestamps, editable draft fields, and validation errors as field/message pairs. Expose no JPA entities or internal persistence details.
-- Reuse `ApiErrorResponse` for application errors. Use `400` for malformed or structurally invalid draft input, `401` for missing or invalid JWT authentication, `403` for access denial or a missing patient role, and the same `404` for missing and other-patient requests. Use `409` for disallowed lifecycle changes or optimistic-lock conflicts. Keep exception handling specific to these known cases.
-- Preserve the aggregate, transactions, ownership checks, validators, and PostgreSQL mappings. Keep this increment to the five routes. Appointment lists and history, staff APIs, proposals, AI triage, and reservations belong to later increments.
-- Follow [AGENTS.md](AGENTS.md). Wait for approval before changing implementation code. Verify with synthetic data and disposable PostgreSQL.
+## Decisions to resolve before implementation
 
-## Implementation
+| Area | Open decision |
+| --- | --- |
+| Consent | Decide how an otherwise valid symptom-based request progresses when consent is unanswered or declined and what the patient sees. Both outcomes block ML entry. |
+| Service eligibility | Identify the required booking data and approve each planned service's eligibility rules, where they are checked, and how a failed check is returned. |
+| Clinical escalation | Approve who or what can refer a symptom-based request, the escalation triggers, and the handoff and resolution workflow. Preserve the existing referral capability while these details are decided. |
+| Audit and persistence | Decide where to record routing, applicable service eligibility results, and referral events. Approve reason codes, actor or source, timestamps, access and retention, and any schema changes for system-derived resources. |
 
-1. Add the request and response DTOs and a controller that delegates to the five existing service methods.
-2. Add targeted appointment error mappings alongside the existing API error handling. Reuse the JWT security chain and the existing patient route rule.
-3. Add focused HTTP acceptance tests with bearer tokens. Run them and the existing PostgreSQL suite through `mvn test` with `APPOINTMENT_TEST_JDBC_URL` set, then record the results in PROGRESS.md.
+## Minimal implementation plan
+
+1. Use the existing visit types to guard appointment transitions. Apply the existing field and clinical checks conditionally and separate information confirmation from the ML-entry consent gate.
+2. Keep request and response DTOs compatible. Reuse existing mappings to round-trip supplied optional data and preserve historical values. Apply only approved eligibility checks and record any deferred behavior.
+3. Add routing and validation tests for all five types. Run the existing HTTP and PostgreSQL suites with synthetic data and record results in [PROGRESS.md](PROGRESS.md).
 
 ## Acceptance criteria
 
-- [x] An authenticated patient can create a draft, follow its `Location`, read it, and replace its editable fields. Incomplete and null-versus-empty values survive a read after saving.
-- [x] Valid submission returns `VALIDATED`. Invalid submission returns `INVALID` with field errors, and a later GET returns the saved status and errors.
-- [x] The owner can reopen, correct, and resubmit an invalid request. Reopening clears errors and correction preserves the reference.
-- [x] Missing or invalid JWTs receive `401`. A valid non-patient token receives `403`. A second patient receives the same `404` as for a missing request when reading, editing, submitting, or reopening another patient's request. Denied writes leave the stored request unchanged.
-- [x] Malformed or structurally invalid draft input receives `400`. Illegal transitions and optimistic-lock conflicts receive `409`.
-- [x] The new HTTP tests and existing PostgreSQL and authentication suites passed without skips.
+- [ ] All five visit types retain common validation and require information confirmation. Incomplete drafts still round-trip. Valid and invalid submissions keep their existing statuses and error responses.
+- [ ] Consultation and follow-up collect symptom fields and apply existing clinical-context validation. Only validated symptom-based requests with affirmative consent may enter ML. Declined and unanswered consent block ML entry.
+- [ ] Each planned service passes with applicable booking data and optional symptom and clinical fields omitted. Valid supplied optional data survives save and reload, including partial clinical context and null versus empty collections. Invalid supplied fields or inconsistent clinical answers are reported. An approved eligibility failure blocks allocation.
+- [ ] Each eligible and validated planned service can advance to system allocation without a clearance check, ML state, assessment result, or urgency score. Verify that optional clinical data and omitted, declined, or affirmative ML consent do not change that route. Invalid requests cannot be routed.
+- [ ] A symptom-based request can be referred through the approved escalation path even without ML consent or a score. The implementation adds no separate screening component.
+- [ ] System-determined resources, duration, and slots govern scheduling. Patient resource input does not decide proposal eligibility.
+- [ ] API paths, DTO fields, JWT, and ownership checks remain compatible. PostgreSQL tests verify nullable consent, omitted and supplied symptom data for planned services, preserved historical values, and the relevant routing status using the existing mappings.
+- [ ] Focused routing, HTTP, and PostgreSQL tests pass. Record results and any deferred decisions before closing the task.
 
-## Verification
-
-`mvn test` passed all 47 cases with zero failures, errors, or skips. This includes 12 appointment HTTP cases and 17 appointment integration cases against disposable PostgreSQL 18.6, plus 14 JWT and 4 demo-profile cases. The HTTP tests use signed bearer tokens and mocked identity repositories. They inject an optimistic-lock exception to verify the HTTP response, and the repository suite verifies a real concurrent update conflict. [Appointment HTTP tests](src/test/java/com/patientportal/infrastructure/persistence/postgres/appointment/PatientAppointmentApiTest.java)
+Wait for approval under [AGENTS.md](AGENTS.md) before modifying Java.

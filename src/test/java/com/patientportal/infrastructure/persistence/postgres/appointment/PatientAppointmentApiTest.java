@@ -26,6 +26,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -178,6 +179,29 @@ class PatientAppointmentApiTest {
         when(staff.findById(id)).thenReturn(Optional.of(member));
         String staffToken = tokenFor(id, AccountHolderType.STAFF, UserRole.OFFICE_STAFF);
         mvc.perform(bearer(post(APPOINTMENTS), staffToken)).andExpect(status().isForbidden());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "CONSULTATION, null, VALIDATED",
+            "FOLLOW_UP, false, REFERRED_TO_CLINICAL_STAFF",
+            "LAB, false, VALIDATED"
+    })
+    void submitAndReadReportTheConsentOutcome(String type, String consent, String expectedStatus) throws Exception {
+        String owner = patientToken();
+        String path = createDraft(owner);
+        String draft = validDraft()
+                .replace("\"CONSULTATION\"", "\"" + type + "\"")
+                .replace("\"automatedTriageAccepted\":true", "\"automatedTriageAccepted\":" + consent);
+
+        mvc.perform(draftUpdate(path, owner, draft)).andExpect(status().isOk());
+        mvc.perform(bearer(post(path + "/submit"), owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value(expectedStatus))
+                .andExpect(jsonPath("$.validationErrors").value(empty()));
+        mvc.perform(bearer(get(path), owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value(expectedStatus));
     }
 
     @Test

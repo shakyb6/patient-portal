@@ -6,5 +6,12 @@ public enum VisitType {
     FOLLOW_UP,
     LAB,
     IMMUNIZATION,
-    PROCEDURE
+    PROCEDURE;
+
+    public boolean usesMlTriage() {
+        return switch (this) {
+            case CONSULTATION, FOLLOW_UP -> true;
+            case LAB, IMMUNIZATION, PROCEDURE -> false;
+        };
+    }
 }

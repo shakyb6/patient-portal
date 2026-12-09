@@ -1,5 +1,24 @@
 # Patient Portal Progress
 
+## Conditional appointment validation and routing verified on 2026-12-09
+
+- Information confirmation remains required for every visit type. Patient resource selection is optional at submission. Consultation and follow-up still require the existing clinical context. Planned services can omit it, and supplied clinical data is preserved and checked for inconsistencies.
+- Consultation and follow-up require affirmative ML consent to start or retry triage. Otherwise valid requests with unanswered consent remain `VALIDATED`. Otherwise valid symptom-based requests with declined consent are saved as `REFERRED_TO_CLINICAL_STAFF`. Invalid submissions still persist as `INVALID` with their errors.
+- Lab, immunization, and procedure requests bypass ML regardless of any supplied consent value. They submit as `VALIDATED` and can advance to `AWAITING_PROPOSAL` through the guarded domain transition. The patient API paths, DTOs, JWT and ownership checks, and PostgreSQL mappings are unchanged.
+- Detailed service eligibility, clinical escalation beyond the consent-decline referral, audit changes, and system resource and slot allocation are deferred. The existing proposal resource check remains in place.
+- `mvn test` passed all 112 cases against disposable PostgreSQL 18.6 where applicable, with zero failures, errors, or skips. This includes 25 added PostgreSQL cases and 3 added HTTP cases covering conditional validation, consent outcomes, and guarded routing. [Appointment integration tests](src/test/java/com/patientportal/infrastructure/persistence/postgres/appointment/PostgresAppointmentRepositoryTest.java) · [Appointment HTTP tests](src/test/java/com/patientportal/infrastructure/persistence/postgres/appointment/PatientAppointmentApiTest.java)
+
+## Triage result simplified on 2026-12-09
+
+- `TriageResult` now stores a required `UrgencyScore` and derives the band. Visit type, duration, and resource recommendations are deferred. The assessment lifecycle and audit rules are preserved.
+- `mvn test` passed all 84 cases with zero failures, errors, or skips, including 37 triage domain cases and 47 existing cases. The appointment tests ran against disposable PostgreSQL 18.6. [CURRENT_TASK.md](CURRENT_TASK.md)
+
+## Triage assessment domain completed on 2026-12-08
+
+- Added the immutable `TriageAssessment` aggregate and domain repository interface. The assessment links to an appointment by ID and uses independent in-progress, pending-review, completed, and referred states.
+- Added urgency and result value objects and ordered audit entries with enum events and reason codes. The tests cover every provisional score boundary, every allowed and rejected state-and-operation combination, immutable resource and audit data, and timestamp ordering.
+- `mvn test` passed 87 cases with zero failures, errors, or skips. This includes 40 triage domain cases and the 47 existing appointment, PostgreSQL, JWT, and demo-profile cases. Persistence adapters, application orchestration, and AI integration remain outside this increment. [CURRENT_TASK.md](CURRENT_TASK.md)
+
 ## Patient appointment REST API completed on 2026-12-08
 
 - Added five JWT-protected patient routes under `/api/patient/appointments` for creating, reading, replacing, submitting, and reopening an owned request. The routes reuse the application service and its ownership and validation checks.
@@ -56,7 +75,7 @@ Compared [SPECIFICATION.md](SPECIFICATION.md), [AGENTS.md](AGENTS.md), and [CURR
 ### Pending
 
 - **Further appointment and staff APIs (§§9–10, 13).** Appointment lists and history, proposal responses, and authorized staff workflows remain pending.
-- **AI triage (TRI-01–06).** The aggregate can enter and leave triage states. A separate TriageAssessment, mock engine, privacy-filtered inputs, output validation, audit records, escalation and clinical handoff are pending.
+- **Triage workflow and AI integration (TRI-01–06).** The TriageAssessment domain and its audit model are implemented. Assessment persistence, coordination with Appointment, a mock engine, privacy-filtered inputs, provider output validation, and the clinical escalation and handoff workflow remain pending.
 - **Resource reservations (SCH, LIFE).** A separate ResourceReservation and booking coordination are pending, including conflict prevention under concurrent bookings.
 - **Records and notifications (REC, NOT).** InsurancePolicy, Bill, LabReport, Notification, their access-controlled workflows, and reminder administration are pending.
 - **Frontend and deployment (§§3, 13–14).** React, deployment CORS settings, controlled schema migrations, and production privacy and clinical readiness checks are pending.

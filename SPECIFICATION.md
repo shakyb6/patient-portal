@@ -4,7 +4,7 @@ Version: 1.0 | Baseline: 2026-12-04
 
 ## 1. Purpose and scope
 
-Provide a secure portal for established clinic patients to manage appointment requests, view their information and receive updates. Office staff coordinate requests, proposals and bookings. Administrators manage authorized administrative settings. AI assists urgency classification; it does not diagnose or prescribe treatment.
+Provide a secure portal for established clinic patients to manage appointment requests, view their information and receive updates. Office staff coordinate requests, proposals and bookings. Administrators manage authorized administrative settings. A trained supervised machine learning (ML) model provides an urgency score for eligible consultation and follow-up requests. Planned service bookings bypass ML. System scheduling applies across visit types.
 
 This is a living requirements baseline. MUST denotes a required behavior. Planned functionality is not a claim of implementation. AGENTS.md governs coding conventions; PROGRESS.md records verified progress; CURRENT_TASK.md defines the approved implementation increment. Resolve conflicting or ambiguous requirements with the project owner before changing code.
 
@@ -29,6 +29,7 @@ Doctors, nurses, rooms and facilities are scheduling resources. Their existence 
 - PostgreSQL is normal application persistence; in-memory repositories may support isolated tests. Use relational columns, @Embeddable and @ElementCollection for Appointment; preserve null versus empty collections, ordering, duplicates and historical state. Restore persisted aggregates without replaying business transitions.
 - Use transactional write use cases and optimistic locking for appointment updates. Resource allocation needs additional concurrency protection across appointments. Use database uniqueness constraints for assigned references and numbers.
 - Local schema auto-update is development-only; plan controlled migrations before deployment. Keep credentials outside source control and use synthetic test data.
+- Preserve the stored visit type and keep information confirmation separate from ML consent. Distinguish unanswered and declined ML consent for symptom-based requests from inapplicable consent for planned services. Preserve optional symptoms, symptom duration, and clinical context when supplied for a planned service, using the existing appointment models and mappings. Preserve absent values, null and empty collections, and historical data. Persist routing status, applicable service eligibility decisions, timestamps, and clinical referral history so a planned service bypass can be distinguished from a pending or failed assessment. A bypass creates no model result or placeholder urgency score. ML assessments retain their own appointment-linked result and audit history. Scheduling persists its system-determined duration, resources, and proposed or reserved slot through the existing appointment and reservation boundaries. Any later schema change or historical migration requires approval.
 
 ## 4. Aggregate boundaries
 
@@ -79,10 +80,10 @@ Acceptance: patient sees only own profile; invalid contact data rejected; valid 
 ## 7. Appointment request (APT)
 
 - APT-01: Patient creates and saves an incomplete draft. Draft fields may be unanswered; unanswered collections differ from explicitly empty collections.
-- APT-02: Intake includes visit type (consultation, follow-up, lab, immunization, procedure), reason, symptoms and duration; clinical context includes age, pregnancy, chronic conditions, medication status/list and allergies.
-- APT-03: Preferences include doctor, facility, date and time window; resource requirements include doctor, nurse, room and facility as applicable. Record automated triage consent and information confirmation.
+- APT-02: Intake includes visit type and reason. CONSULTATION and FOLLOW_UP use symptom and clinical intake. For LAB, IMMUNIZATION, and PROCEDURE, symptoms, symptom duration, and clinical context are optional alongside applicable service-booking data. Validate and preserve the optional data when provided. Clinical context includes age, pregnancy, chronic conditions, medication status/list, and allergies.
+- APT-03: Preferences include doctor, facility, date and time window. Record information confirmation for every visit type. Request and apply ML triage consent only for CONSULTATION and FOLLOW_UP. Planned services never use the ML consent field, even if an existing client sends a value. Treat any patient-supplied resource information as intake. The scheduling system determines the required resources.
 - APT-04: Submission assigns a unique request reference; retain it on correction/resubmission. Patient can track own request status.
-- APT-05: Collect internal and external validation errors. Valid submissions become VALIDATED; invalid submissions become INVALID with persisted errors. Invalid requests MUST NOT enter AI triage. Invalid requests can reopen as drafts and be corrected.
+- APT-05: Collect internal and external validation errors. Valid submissions become VALIDATED and follow the visit-type routing in §8. Invalid submissions become INVALID with persisted errors and cannot enter ML triage or booking. Invalid requests can reopen as drafts and be corrected. Approved clinical escalation and emergency guidance remain available for symptom-based requests independently of ML consent or booking validation.
 - APT-06: Only the owner may edit, submit or reopen a request, and only in permitted states. Verify active account eligibility at submission.
 
 ### 7.1 Validation rules
@@ -97,13 +98,15 @@ Acceptance: patient sees only own profile; invalid contact data rejected; valid 
 | V6 | Suitable specialty/facility | Scheduling |
 | V7 | No overlapping confirmed patient appointments | Scheduling / confirmation |
 | V8 | Confirmed appointment modification before cutoff | Cancellation / rescheduling |
-| V9 | No contradictory clinical answers (e.g. medication status/list) | Submission |
-| V10 | Triage consent and information confirmation | Submission |
+| V9 | For CONSULTATION and FOLLOW_UP, apply the existing symptom and clinical-intake checks. For planned services, check approved service eligibility and validate any supplied optional symptom or clinical data using applicable field and consistency rules. Missing optional fields alone do not cause a validation failure. | Submission / scheduling |
+| V10 | Information confirmation is required for every visit type. Only CONSULTATION and FOLLOW_UP can enter ML triage and require affirmative ML consent at entry. Planned service validation and allocation are independent of any ML consent value. | Submission / ML entry |
 | V11 | Legal lifecycle transition | Every operation |
 
 Current provisional clinic policy: Monday–Saturday, 09:00–17:00, maximum 90 days ahead, cancellation cutoff 24 hours. These are existing development defaults, not confirmed production policy. Holiday calendars, specialty rules and individual availability remain pending. Existing phone validation assumes 10 digits; confirm regional policy before production.
 
-Acceptance: incomplete drafts persist; valid submission reaches VALIDATED; invalid submission returns all applicable errors and persists INVALID; corrected request retains reference; unauthorized access rejected; invalid request never reaches triage.
+Validate common intake and contact details for every visit type. For planned services, validate the applicable service-booking details against approved eligibility rules. A patient selecting a resource is not a prerequisite for submission. Validate the final duration, resource selection, and full-slot availability at scheduling and confirmation.
+
+Acceptance: incomplete drafts persist; valid submission reaches VALIDATED; invalid submission returns all applicable errors and persists INVALID; corrected request retains its reference; unauthorized access is rejected; invalid requests cannot enter ML triage or booking. All visit types require information confirmation. For each planned service, omitted optional clinical data does not block a valid booking. Valid supplied data survives save and reload, and invalid supplied data returns applicable validation errors. Neither supplied clinical data nor a consent value changes the planned-service route.
 
 ### 7.2 Appointment lifecycle
 
@@ -114,7 +117,9 @@ stateDiagram-v2
     SUBMITTED --> VALIDATED
     SUBMITTED --> INVALID
     INVALID --> DRAFT
-    VALIDATED --> UNDER_TRIAGE
+    VALIDATED --> UNDER_TRIAGE: symptom-based visit with ML consent
+    VALIDATED --> AWAITING_PROPOSAL: eligible planned service
+    VALIDATED --> REFERRED_TO_CLINICAL_STAFF: symptom-based clinical escalation
     UNDER_TRIAGE --> TRIAGE_PENDING
     TRIAGE_PENDING --> UNDER_TRIAGE
     UNDER_TRIAGE --> REFERRED_TO_CLINICAL_STAFF
@@ -131,16 +136,16 @@ stateDiagram-v2
     CONFIRMED --> NO_SHOW
 ```
 
-This reflects the discussed domain transitions, not a claim that every use case is exposed through APIs. Clinical referral resolution needs an approved workflow. Urgency bands are separate from appointment statuses. Preserve timestamps and reject illegal transitions. Terminal states are CANCELLED, RESCHEDULED, COMPLETED and NO_SHOW.
+The diagram defines target routing. Direct transitions from VALIDATED to proposal or clinical referral require implementation. Eligible planned services proceed to system allocation without a separate clinical clearance step and skip UNDER_TRIAGE and TRIAGE_PENDING. Missing or declined consent blocks ML entry for symptom-based visits. The clinic must approve their non-ML path and how referred requests are resolved. Urgency bands are separate from appointment statuses. Preserve timestamps and reject illegal transitions. Terminal states are CANCELLED, RESCHEDULED, COMPLETED and NO_SHOW.
 
-## 8. AI triage (TRI)
+## 8. ML triage and clinical escalation (TRI)
 
-- TRI-01: Only validated requests enter triage. Create a separate TriageAssessment linked by appointment ID. Keep assessment state, result and audit metadata independent of Appointment.
+- TRI-01: Only validated CONSULTATION and FOLLOW_UP requests with affirmative ML consent may enter ML triage. LAB, IMMUNIZATION, and PROCEDURE bypass ML and proceed to system allocation after applicable validation and eligibility checks, including when optional clinical data is present. Create a separate TriageAssessment linked by appointment ID for ML assessments. Keep its state, result, and audit metadata independent of Appointment.
 - TRI-02: Use a dedicated triage input DTO containing only necessary clinical information from the domain aggregate. Do not send names, email, phone, addresses, insurance, patient IDs or unrelated demographic attributes to the model. Free-text input must also be checked for identifying information. Use an approved provider and privacy controls before processing real patient data.
-- TRI-03: Proposed output includes urgency score (0–100), urgency band, suggested visit type, duration and required resources; retain clinically appropriate decision factors for authorized audit. Do not expose raw scores or AI reasoning to patients.
-- TRI-04: AI failure or malformed output results in pending/review, never automatic routine classification. Validate outputs and audit model/version, decision and timestamps. Use a mock engine before real AI integration.
-- TRI-05: Serious red flags (e.g. severe breathing difficulty, stroke symptoms, severe bleeding, chest pain) require safety escalation independent of score. Emergency guidance must tell patients not to wait for portal scheduling and to seek emergency assistance. Clinical review and validation are mandatory before real deployment.
-- TRI-06: AI must not diagnose, prescribe, confirm bookings or replace clinical judgment. Clinical referral is a handoff, not a completed clinical workflow.
+- TRI-03: Use a trained supervised ML model based on labeled urgency outcomes. Large language models (LLMs) and generative AI are excluded from the triage workflow. The model returns exactly one output field, an integer urgency score from 0 through 100. The system derives the urgency band and applies its approved routing policy. The visit type comes from intake, and the scheduling system determines resources, duration, and slots. Keep raw scores out of patient responses. Retain only approved audit data.
+- TRI-04: Model failure or malformed output sends the request to pending review. Validate outputs and audit model/version, decision and timestamps. Use a mock scoring engine before integrating the trained supervised model.
+- TRI-05: Preserve clinical escalation and referral for symptom-based requests independently of ML consent, availability, and score. Requests escalated under the approved clinical workflow must not proceed to routine scheduling. Emergency guidance must tell patients not to wait for portal scheduling and to seek emergency assistance. Clinical review and validation are mandatory before real deployment. A separate clinical safety screening component is outside the current scope.
+- TRI-06: The model's role is limited to urgency scoring. Diagnosis, prescribing, booking confirmation, and clinical judgment remain outside its responsibilities. Clinical referral represents a handoff for further review.
 
 | Score | Band | Proposed action |
 |---|---|---|
@@ -151,18 +156,18 @@ This reflects the discussed domain transitions, not a claim that every use case 
 
 These bands are project design proposals, not validated medical thresholds. Clinical governance must approve thresholds, escalation rules, model performance and fallback behavior before use with real patients.
 
-Acceptance: invalid requests never reach engine; input excludes unnecessary identifiers; valid output maps to expected workflow; failure remains pending; red flags override routine classification; audit record persists; no diagnosis or treatment recommendation is returned.
+Acceptance: planned service bookings never invoke the model; invalid or non-consenting requests never invoke the model; eligible symptom-based requests receive a score-only model result; the system derives the band; malformed or failed responses remain pending review; symptom-based referrals can proceed without an ML score or consent. Routing, applicable eligibility decisions, referrals, and assessment audit records persist.
 
 ## 9. Scheduling, proposals and reservations (SCH)
 
-- SCH-01: Determine eligible resources and slots using clinic policy, patient preferences, visit requirements and triage priority. Preferences are not guaranteed bookings.
+- SCH-01: For every visit type, the scheduling system determines required resources, selects eligible resource instances, determines slot duration, and allocates slots from clinic rules, visit requirements, availability, and patient preferences. Check applicable eligibility for planned services before allocation. Apply approved triage priority where available. A planned service booking needs no urgency score to schedule. Patient preferences are not guaranteed bookings.
 - SCH-02: ResourceReservation owns allocation lifecycle. Verify doctor/nurse/room/facility availability as required, for the entire slot. Prevent overlapping resource reservations and patient bookings even under concurrent requests.
-- SCH-03: Office staff can review eligible requests and propose a suitable future slot. AppointmentProposal remains an owned value object. A proposal is not a confirmed booking.
+- SCH-03: Office staff can review eligible requests and propose a suitable future slot from the system-validated options. AppointmentProposal remains an owned value object. A proposal is not a confirmed booking.
 - SCH-04: Patient can accept or reject a proposal and request another slot. Reject expired/past proposals. Proposal expiry and temporary hold policy require clarification.
 - SCH-05: Confirmation requires accepted proposal and successful matching reservation. Assign unique appointment number, reservation ID and confirmation timestamp. On reservation failure return to awaiting proposal. Coordinate writes atomically where possible.
 - SCH-06: Patient can view own upcoming and historical appointments, request status and confirmed details.
 
-Acceptance: incompatible or unavailable resources rejected; adjacent non-overlapping slots allowed; concurrent conflicting bookings cannot both succeed; acceptance alone does not confirm; confirmed appointment has matching reservation and unique number.
+Acceptance: system rules determine the resources, duration, and slot for every visit type; a bypass request can schedule without a model result; incompatible or unavailable resources are rejected; adjacent non-overlapping slots are allowed; concurrent conflicting bookings cannot both succeed; acceptance alone does not confirm; a confirmed appointment has a matching reservation and unique number.
 
 ## 10. Cancellation, rescheduling and attendance (LIFE)
 
@@ -220,10 +225,18 @@ Status is based on prior project discussions and the user's Codex report, not in
 | Appointment request application service | Implemented and verified. Valid submissions reach VALIDATED, invalid submissions persist field errors, and corrected requests retain their reference. |
 | Appointment PostgreSQL persistence | Codex reports completed; five disposable PostgreSQL integration tests passed |
 | Patient appointment request API | Implemented and verified with 12 HTTP acceptance cases against disposable PostgreSQL. |
+| Visit-type routing, consent, eligibility, and system scheduling | Revised requirements pending implementation. The current validator applies clinical context and ML consent to all visit types, and the current lifecycle requires UNDER_TRIAGE before it can advance to proposal or clinical referral. |
 | Appointment history, triage, reservations, staff workflow | Planned or incomplete |
 | Insurance, billing, lab reports, notifications, React | Planned |
 
-Recommended next increments: TriageAssessment; mock triage; real AI integration after safety review; ResourceReservation and availability; staff proposals; acceptance and confirmation; cancellation/rescheduling; history; notifications; insurance/billing/lab reports; frontend. This sequence is adjustable with owner approval.
+Recommended next increments:
+
+1. Refactor Appointment for visit-type routing and conditional validation first. Preserve patient API compatibility and guard the ML, bypass, and referral transitions.
+2. Approve the consent, planned-service eligibility, clinical escalation, audit, and data migration decisions. Add triage orchestration and persistence around the existing TriageAssessment aggregate and use a mock scoring engine.
+3. Integrate the trained supervised scoring model after clinical validation, privacy review, and approval.
+4. Implement system scheduling rules, resource availability and reservations, staff proposals, acceptance and confirmation, cancellation and rescheduling, history, notifications, insurance, billing, lab reports, and the frontend.
+
+This sequence is adjustable with owner approval.
 
 ## 16. Out of scope for initial release
 
@@ -238,4 +251,4 @@ Public self-registration, online payments, medication refills, chat/messaging, e
 5. Run relevant tests and report changes, assumptions, failures and limitations.
 6. Update PROGRESS.md only with verified results; review and commit changes.
 
-Open decisions must not be silently invented: original business requirements reconciliation, profile approval scope, clinic calendar/time zone and cutoff policy, clinical referral workflow, proposal expiration/holds, resource catalog and concurrency mechanism, AI provider and clinical validation, insurance/record schemas, notification defaults and production privacy/security requirements.
+Open decisions must not be silently invented: original business requirements reconciliation, profile approval scope, clinic calendar/time zone and cutoff policy, the path for declined or unanswered ML consent, planned-service eligibility rules, clinical escalation and referral workflow, routing and referral audit requirements, proposal expiration/holds, resource catalog and concurrency mechanism, supervised model training and clinical validation, insurance/record schemas, notification defaults and production privacy/security requirements.

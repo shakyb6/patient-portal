@@ -17,23 +17,20 @@ public final class AppointmentValidator {
     ) {
         List<ValidationError> errors = new ArrayList<>();
 
-        validateIntake(
-                appointment.getIntake(), errors
-        );
+        AppointmentIntake intake = appointment.getIntake();
+        validateIntake(intake, errors);
 
         validateClinicalContext(
-                appointment.getClinicalContext(), errors
+                appointment.getClinicalContext(),
+                intake != null && intake.visitType() != null && intake.visitType().usesMlTriage(),
+                errors
         );
 
         validatePreferences(
                 appointment.getPreferences(), errors, currentTime
         );
 
-        validateResourceRequirements(
-                appointment.getResourceRequirements(), errors
-        );
-
-        validateConsent(
+        validateInformationConfirmation(
                 appointment.getTriageConsent(), errors
         );
 
@@ -69,24 +66,27 @@ public final class AppointmentValidator {
 
     private static void validateClinicalContext(
             ClinicalContext clinicalContext,
+            boolean required,
             List<ValidationError> errors
     ) {
         if (clinicalContext == null) {
-            errors.add(new ValidationError(
-                    "clinicalContext",
-                    "Clinical context is required"
-            ));
+            if (required) {
+                errors.add(new ValidationError(
+                        "clinicalContext",
+                        "Clinical context is required"
+                ));
+            }
             return;
         }
 
-        if (clinicalContext.age() == null) {
+        if (required && clinicalContext.age() == null) {
             errors.add(new ValidationError(
                     "age",
                     "Age is required"
             ));
         }
 
-        if (clinicalContext.takingMedication() == null) {
+        if (required && clinicalContext.takingMedication() == null) {
             errors.add(new ValidationError(
                     "takingMedication",
                     "Medication status is required"
@@ -170,31 +170,16 @@ public final class AppointmentValidator {
         }
     }
 
-    private static void validateResourceRequirements(
-            ResourceRequirements resourceRequirements,
-            List<ValidationError> errors
-    ) {
-        if (resourceRequirements == null
-                || resourceRequirements.requiredResources() == null
-                || resourceRequirements.requiredResources().isEmpty()) {
-
-            errors.add(new ValidationError(
-                    "resourceRequirements",
-                    "At least one resource must be requested"
-            ));
-        }
-    }
-
-    private static void validateConsent(
+    private static void validateInformationConfirmation(
             TriageConsent triageConsent,
             List<ValidationError> errors
     ) {
         if (triageConsent == null
-                || !triageConsent.isComplete()) {
+                || !Boolean.TRUE.equals(triageConsent.informationConfirmed())) {
 
             errors.add(new ValidationError(
                     "triageConsent",
-                    "Triage consent and information confirmation are required"
+                    "Information confirmation is required"
             ));
         }
     }

@@ -4,6 +4,10 @@ import com.patientportal.domain.appointment.model.AppointmentStatus;
 
 public class AppointmentStatusConflictException extends IllegalStateException {
     public AppointmentStatusConflictException(AppointmentStatus expected, AppointmentStatus actual) {
-        super("Expected status: " + expected + ", but current status is: " + actual);
+        this("Expected status: " + expected + ", but current status is: " + actual);
+    }
+
+    public AppointmentStatusConflictException(String message) {
+        super(message);
     }
 }
