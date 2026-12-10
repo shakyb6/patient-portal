@@ -200,11 +200,12 @@ Acceptance: ownership enforced; patient cannot alter bill or lab report; insuran
 
 ## 12. Notifications and administration (NOT)
 
-- NOT-01: In-portal notifications communicate request outcomes, proposals, confirmation, cancellation, rescheduling and reminders as applicable.
-- NOT-02: Patients see only own notifications. Avoid unnecessary clinical detail in notification text.
-- NOT-03: Administrator can configure reminder intervals. Exact defaults, delivery scheduling, read/unread behavior and duplicate prevention must be defined before implementation.
+- NOT-01: Patients receive an in-portal reminder X calendar days before the booked date of a confirmed appointment, lab test, or immunization. Lab tests and immunizations use the confirmed `LAB` and `IMMUNIZATION` bookings. The job runs hourly and evaluates the exact due date using the clinic's local clock. It skips missed dates and bookings confirmed after their due date. PostgreSQL limits generation to one reminder per booking across repeated runs and concurrent instances. Cancelled and replaced bookings are ineligible for new reminders. A confirmed replacement has its own reminder eligibility.
+- NOT-02: Patients see only their own in-portal notifications. Show appointment-change alerts for successful confirmation, cancellation, and rescheduling. Show insurance alerts when office staff record `VERIFIED` or `REJECTED`. Omit sensitive clinical and insurance details.
+- NOT-03: Only authorized administrators can read and update the shared X-day reminder setting in PostgreSQL. X is an integer from 1 to 90. The setting starts unset, and scheduled reminders begin after an administrator saves X. A changed setting applies on the next scheduled run.
+- Scope: Use one `Notification` aggregate for reminders and alerts. Email, messaging, medication refill reminders, payment notifications and payments are outside the MVP.
 
-Acceptance: relevant workflow events create appropriate notifications; reminders respect approved settings; unauthorized access denied; repeated processing does not create unintended duplicate reminders.
+Acceptance: the configured X applies to all three reminder cases. Repeated and concurrent processing produces one reminder per eligible booking. Committed appointment changes and insurance decisions produce owner-only alerts. Verify stale bookings, rolled-back changes, role boundaries, and patient isolation.
 
 ## 13. API and frontend requirements
 
@@ -237,20 +238,22 @@ See PROGRESS.md for verification details and test results.
 | Appointment domain, value objects, validator, scheduling policy | Implemented |
 | Appointment request application service | Implemented and verified. Validation saves field errors for invalid requests and keeps the original reference on correction. Valid requests follow visit-type routing. |
 | Appointment PostgreSQL persistence | Implemented and verified, including proposal round trips. |
-| Patient appointment request API | Implemented and verified for owned requests. The existing responses can expose the active proposal. |
+| Patient appointment request API | Implemented for owned requests, including an owner-only list of drafts and submitted requests. Patient responses expose applicable proposals and booking details. |
 | Visit-type routing, consent, and system scheduling | Conditional validation, planned-service bypass, visit-type resource and duration rules, slot generation, and urgency routing are implemented. Detailed service eligibility remains pending. |
 | Resource catalog and working schedules | Implemented under `domain.resource`, with PostgreSQL adapters and availability checks. |
 | Automatic proposal submission | Implemented. Eligible requests with a suitable slot advance to `AWAITING_PATIENT_RESPONSE` and the owner can read the proposal. |
-| Triage and resource reservations | Mock triage and PostgreSQL persistence are implemented. Trained ML, clinical handoff, and booking coordination remain pending. |
-| Appointment history and staff monitoring | Planned |
-| Insurance, billing, lab reports, notifications, React | Planned |
+| Triage and resource reservations | Mock triage and PostgreSQL persistence are implemented. Booking uses atomic reservation and confirmation with PostgreSQL locks. Trained ML and clinical handoff remain pending. |
+| Appointment lifecycle and history | Patient proposal acceptance, rejection, alternatives, cancellation, atomic rescheduling, upcoming appointments, and history are implemented. Authorized staff can record completion and no-show. |
+| Staff appointment monitoring | Office staff and administrators can view status counts, search and filter submitted appointments, review triage results, and retry eligible pending assessments. Current drafts remain private to their owners. |
+| Insurance, bills, and lab reports | Patient submissions and manual insurance verification are implemented. Patients have read-only access to their own bills and lab reports. |
+| In-portal reminders and alerts | Implemented and verified. Administrators configure X. Patients can view their scheduled reminders and committed appointment and insurance alerts. |
+| React | Planned |
 
 Recommended next increments:
 
 1. Define planned-service eligibility, clinical escalation, audit, and data migration decisions that remain open.
-2. Implement patient acceptance and confirmation, reservation coordination, cancellation and rescheduling, appointment history, and office staff monitoring.
-3. Integrate the trained supervised scoring model after clinical validation, privacy review, and approval.
-4. Implement notifications, insurance, billing, lab reports, and the frontend.
+2. Integrate the trained supervised scoring model after clinical validation, privacy review, and approval.
+3. Implement the frontend.
 
 This sequence is adjustable with owner approval.
 
@@ -267,4 +270,4 @@ Public self-registration, online payments, medication refills, chat/messaging, e
 5. Run relevant tests and report changes, assumptions, failures and limitations.
 6. Update PROGRESS.md only with verified results; review and commit changes.
 
-Open decisions must not be silently invented: original business requirements reconciliation, profile approval scope, clinic calendar/time zone and cutoff policy, the path for declined or unanswered ML consent, planned-service eligibility rules, clinical escalation and referral workflow, routing and referral audit requirements, proposal expiration/holds, resource catalog persistence, schedule exceptions and location-specific staff hours, booking concurrency mechanism, supervised model training and clinical validation, insurance/record schemas, notification defaults and production privacy/security requirements.
+Open decisions must not be silently invented: original business requirements reconciliation, profile approval scope, clinic calendar/time zone and cutoff policy, the path for declined or unanswered ML consent, planned-service eligibility rules, clinical escalation and referral workflow, routing and referral audit requirements, proposal expiration/holds, resource catalog persistence, schedule exceptions and location-specific staff hours, booking concurrency mechanism, supervised model training and clinical validation, insurance/record schemas, and production privacy/security requirements.

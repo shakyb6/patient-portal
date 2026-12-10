@@ -15,8 +15,15 @@ import com.patientportal.domain.staff.repository.StaffRepository;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.time.Clock;
+
 @Configuration
 public class DomainServiceConfig {
+
+    @Bean
+    public Clock clinicClock() {
+        return Clock.systemDefaultZone();
+    }
 
     @Bean
     public ClinicSchedulingPolicy clinicSchedulingPolicy() {

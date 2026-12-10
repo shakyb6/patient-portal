@@ -1,0 +1,203 @@
+package com.patientportal.application.appointment;
+
+import com.patientportal.application.identity.AuthenticatedUser;
+import com.patientportal.application.notification.NotificationAlerts;
+import com.patientportal.application.appointment.exception.AppointmentNotFoundException;
+import com.patientportal.domain.appointment.exception.AppointmentStatusConflictException;
+import com.patientportal.domain.appointment.model.Appointment;
+import com.patientportal.domain.appointment.model.AppointmentProposal;
+import com.patientportal.domain.appointment.model.AppointmentStatus;
+import com.patientportal.domain.appointment.model.ResourceType;
+import com.patientportal.domain.appointment.model.TimeSlot;
+import com.patientportal.domain.appointment.policy.VisitSchedulingPolicy;
+import com.patientportal.domain.appointment.repository.AppointmentRepository;
+import com.patientportal.domain.appointment.service.AppointmentValidationService;
+import com.patientportal.domain.reservation.model.ResourceReservation;
+import com.patientportal.domain.reservation.repository.ResourceReservationRepository;
+import com.patientportal.domain.resource.model.ResourceReference;
+import com.patientportal.domain.resource.repository.RoomRepository;
+import com.patientportal.domain.resource.service.ResourceAvailabilityService;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import static com.patientportal.domain.appointment.model.ResourceType.DOCTOR;
+import static com.patientportal.domain.appointment.model.ResourceType.FACILITY;
+import static com.patientportal.domain.appointment.model.ResourceType.NURSE;
+import static com.patientportal.domain.appointment.model.ResourceType.ROOM;
+
+@Service
+public class AppointmentBookingService {
+    private final AppointmentRequestService requests;
+    private final AppointmentRepository appointments;
+    private final ResourceReservationRepository reservations;
+    private final AppointmentValidationService validation;
+    private final VisitSchedulingPolicy visitPolicy;
+    private final ResourceAvailabilityService availability;
+    private final RoomRepository rooms;
+    private final AutomaticAppointmentProposalService proposals;
+    private final BookingLocks locks;
+    private final Clock clock;
+    private final NotificationAlerts alerts;
+
+    public AppointmentBookingService(
+            AppointmentRequestService requests, AppointmentRepository appointments, ResourceReservationRepository reservations,
+            AppointmentValidationService validation, VisitSchedulingPolicy visitPolicy, ResourceAvailabilityService availability,
+            RoomRepository rooms, AutomaticAppointmentProposalService proposals, BookingLocks locks, Clock clock,
+            NotificationAlerts alerts
+    ) {
+        this.requests = requests;
+        this.appointments = appointments;
+        this.reservations = reservations;
+        this.validation = validation;
+        this.visitPolicy = visitPolicy;
+        this.availability = availability;
+        this.rooms = rooms;
+        this.proposals = proposals;
+        this.locks = locks;
+        this.clock = clock;
+        this.alerts = alerts;
+    }
+
+    // An empty result signals a booking conflict whose reset must commit.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Optional<Appointment> accept(AuthenticatedUser user, String id, LocalDateTime expectedUpdatedAt) {
+        Appointment appointment = loadCurrent(user, id, expectedUpdatedAt);
+        AppointmentProposal proposal = currentProposal(appointment);
+        Map<ResourceType, String> resourceIds = resourceIds(proposal);
+        List<ResourceReference> resources = resourceReferences(resourceIds);
+
+        locks.acquire(appointment.getPatientId(), resources);
+        appointment = reloadCurrent(id, expectedUpdatedAt);
+        requireSameProposal(proposal, currentProposal(appointment));
+        requireFuture(proposal.timeSlot());
+
+        boolean bookable = canBook(appointment, proposal, resources);
+        LocalDateTime decisionTime = requireFuture(proposal.timeSlot());
+        if (!bookable) {
+            appointment.acceptProposal(decisionTime);
+            appointment.reservationFailed(decisionTime);
+            appointments.save(appointment);
+            return Optional.empty();
+        }
+
+        confirmLocked(appointment, proposal, resourceIds, decisionTime);
+        alerts.appointmentConfirmed(appointment);
+        return Optional.of(appointment);
+    }
+
+    void confirmLocked(Appointment appointment, AppointmentProposal proposal,
+                       Map<ResourceType, String> resourceIds, LocalDateTime decisionTime) {
+        appointment.acceptProposal(decisionTime);
+        String reservationId = UUID.randomUUID().toString();
+        ResourceReservation reservation = ResourceReservation.reserve(
+                reservationId, appointment.getAppointmentId(), proposal.timeSlot(), resourceIds, decisionTime);
+        reservations.save(reservation);
+        appointment.confirm("APT-" + UUID.randomUUID(), reservationId, decisionTime);
+        appointments.save(appointment);
+    }
+
+    @Transactional
+    public Appointment reject(AuthenticatedUser user, String id, LocalDateTime expectedUpdatedAt) {
+        Appointment appointment = loadCurrent(user, id, expectedUpdatedAt);
+        appointment.rejectProposal(LocalDateTime.now(clock));
+        appointments.save(appointment);
+        return appointment;
+    }
+
+    @Transactional
+    public Appointment alternative(AuthenticatedUser user, String id, LocalDateTime expectedUpdatedAt) {
+        Appointment appointment = loadCurrent(user, id, expectedUpdatedAt);
+        LocalDateTime now = LocalDateTime.now(clock);
+        TimeSlot excluded = null;
+        if (appointment.getStatus() == AppointmentStatus.PROPOSAL_REJECTED) {
+            if (appointment.getProposal() != null) {
+                excluded = appointment.getProposal().timeSlot();
+            }
+            appointment.requestAnotherProposal(now);
+        } else if (appointment.getStatus() != AppointmentStatus.AWAITING_PROPOSAL) {
+            throw new AppointmentStatusConflictException("Appointment is not ready for an alternative proposal");
+        }
+        proposals.submitIfReady(appointment, now, excluded);
+        appointments.save(appointment);
+        return appointment;
+    }
+
+    Appointment loadCurrent(AuthenticatedUser user, String id, LocalDateTime expectedUpdatedAt) {
+        Appointment appointment = requests.findOwnedForMutation(user, id);
+        return requireCurrent(appointment, expectedUpdatedAt);
+    }
+
+    Appointment reloadCurrent(String id, LocalDateTime expectedUpdatedAt) {
+        Appointment appointment = appointments.reloadById(id)
+                .orElseThrow(() -> new AppointmentNotFoundException("Appointment not found"));
+        return requireCurrent(appointment, expectedUpdatedAt);
+    }
+
+    static Appointment requireCurrent(Appointment appointment, LocalDateTime expectedUpdatedAt) {
+        if (!appointment.getUpdatedAt().equals(expectedUpdatedAt)) {
+            throw new AppointmentStatusConflictException("Appointment was updated by another request");
+        }
+        return appointment;
+    }
+
+    static AppointmentProposal currentProposal(Appointment appointment) {
+        if (appointment.getStatus() != AppointmentStatus.AWAITING_PATIENT_RESPONSE || appointment.getProposal() == null) {
+            throw new AppointmentStatusConflictException("Appointment has no proposal awaiting a response");
+        }
+        return appointment.getProposal();
+    }
+
+    static void requireSameProposal(AppointmentProposal previous, AppointmentProposal current) {
+        if (!previous.equals(current)) {
+            throw new AppointmentStatusConflictException("The appointment proposal has changed");
+        }
+    }
+
+    LocalDateTime requireFuture(TimeSlot slot) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (!slot.isFuture(now)) {
+            throw new AppointmentStatusConflictException("The proposed appointment time has expired");
+        }
+        return now;
+    }
+
+    boolean canBook(Appointment appointment, AppointmentProposal proposal, List<ResourceReference> resources) {
+        var rule = visitPolicy.forVisitType(appointment.getIntake().visitType());
+        TimeSlot slot = proposal.timeSlot();
+        return proposal.satisfies(rule.resourceRequirements())
+                && slot.duration().equals(rule.duration())
+                && rooms.findById(proposal.roomId())
+                        .filter(room -> room.getFacilityId().equals(proposal.facilityId())).isPresent()
+                && validation.validatePatientOverlap(appointment, slot).isValid()
+                && resources.stream().allMatch(resource -> availability.isAvailable(resource, slot));
+    }
+
+    static List<ResourceReference> resourceReferences(Map<ResourceType, String> ids) {
+        return ids.entrySet().stream()
+                .map(entry -> new ResourceReference(entry.getKey(), entry.getValue())).toList();
+    }
+
+    static Map<ResourceType, String> resourceIds(AppointmentProposal proposal) {
+        Map<ResourceType, String> ids = new EnumMap<>(ResourceType.class);
+        ids.put(FACILITY, proposal.facilityId());
+        addResource(ids, ROOM, proposal.roomId());
+        addResource(ids, DOCTOR, proposal.doctorId());
+        addResource(ids, NURSE, proposal.nurseId());
+        return ids;
+    }
+
+    private static void addResource(Map<ResourceType, String> ids, ResourceType type, String id) {
+        if (id != null && !id.isBlank()) {
+            ids.put(type, id);
+        }
+    }
+}

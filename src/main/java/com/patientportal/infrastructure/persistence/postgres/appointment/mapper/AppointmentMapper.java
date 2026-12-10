@@ -14,6 +14,15 @@ import static com.patientportal.infrastructure.persistence.postgres.appointment.
 
 @Component
 public class AppointmentMapper {
+    public AppointmentSummary toSummary(AppointmentJpaEntity entity) {
+        var intake = entity.getIntake();
+        return new AppointmentSummary(entity.getAppointmentId(), entity.getRequestReference(),
+                entity.getAppointmentNumber(), intake == null ? null : intake.visitType(), entity.getStatus(),
+                toLocalDateTime(entity.getCreatedAt()), toLocalDateTime(entity.getUpdatedAt()),
+                toLocalDateTime(entity.getSubmittedAt()), toLocalDateTime(entity.getConfirmedAt()),
+                toProposal(entity.getProposal()));
+    }
+
     public Appointment toDomain(AppointmentJpaEntity entity) {
         return Appointment.restore(new AppointmentState(
                 entity.getAppointmentId(),

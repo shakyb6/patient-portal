@@ -3,6 +3,41 @@
 
 # Patient Portal Progress
 
+## In-portal reminders and alerts verified on 2026-12-10
+
+- Administrators can save a shared lead time of 1–90 calendar days. The hourly job uses the existing clinic clock and runs reminders only on the exact due date for confirmed appointments, lab tests, and immunizations. Reminders start after an administrator configures the setting.
+- The scheduler rechecks each appointment under its existing patient booking lock. PostgreSQL prevents duplicate notifications across concurrent runs. Cancelled or replaced bookings are ineligible for new reminders. A confirmed replacement uses its own booked date.
+- Ordinary confirmation, cancellation, rescheduling, and final insurance decisions write portal alerts in the same transaction as the source change. An authorized patient feed returns only the patient's own notifications, with predefined text and minimal booking or decision information. [CURRENT_TASK.md](CURRENT_TASK.md)
+- All 124 focused tests and all 433 Maven tests passed with zero failures, errors, or skips against disposable PostgreSQL 18.6. The full run covered the clinic-local date boundary, duplicate protection, cancellation races, replacement reminders, and rollback when either a source write or alert write fails.
+
+## Insurance, bills, and lab reports verified on 2026-12-10
+
+- Patients can submit insurance details, track review status, and see a rejection reason when applicable. Active office staff can find pending submissions, verify coverage manually, and record one decision. PostgreSQL stores the decision, reviewer, and timestamp together. Competing decisions produce one committed result.
+- Patients can list and view their own bills and lab reports through read-only APIs. Lab result text appears in detail responses. Insurance member and group numbers appear only in authorized detail responses.
+- Dev startup seeds synthetic insurance, bills, and reports for the existing demo patients using deterministic IDs. Rerunning the initializer preserves the original rows and any decisions made through the portal. Record ingestion and profile changes remain pending. [CURRENT_TASK.md](CURRENT_TASK.md)
+- All 31 focused tests and all 423 Maven tests passed with zero failures, errors, or skips against disposable PostgreSQL 18.6. The tests verify ownership, office staff authorization, patient foreign keys, exact bill amounts, rollback and concurrent review, and repeatable dev seeding.
+
+## Staff appointment dashboard and patient request list verified on 2026-12-10
+
+- Active office staff and administrators can view submitted appointment counts, search by exact appointment ID, request reference, or booking number, and combine status and visit-type filters. PostgreSQL orders and paginates results using the full stored update timestamp. Staff detail and attendance routes treat current drafts, including reopened drafts, as unavailable.
+- Staff triage views show the saved assessment, optional score and derived band, and ordered audit events. Retry reuses the existing triage and proposal services and checks the appointment revision after acquiring the patient booking lock. Concurrent requests for the same revision produce one engine attempt. Clinical handoff coordination remains pending.
+- Patients can list their own incomplete drafts and submitted requests. Their summaries include applicable proposals and bookings and omit triage scores, bands, and assessment audit data. [CURRENT_TASK.md](CURRENT_TASK.md)
+- All 81 focused tests and all 410 Maven tests passed with zero failures, errors, or skips using disposable PostgreSQL 18.6. REST and PostgreSQL tests exercised draft and triage privacy, current account and role checks, timestamp precision, concurrent retry, and rollback after engine and database failures.
+
+## Appointment lifecycle verified on 2026-12-10
+
+- Patients can cancel a confirmed booking through the exact 24-hour cutoff. The appointment status and matching reservation release commit together. Upcoming appointments and history are owner-only, retain booked details and lifecycle metadata, and omit triage scores, bands, and audit history.
+- Rescheduling uses an existing proposal for the same visit type and a non-overlapping future slot. The existing PostgreSQL locks cover the patient and both allocations. A successful swap confirms and reserves the replacement, links it from the original, and releases the original reservation in one transaction. A scheduling conflict preserves the original booking and replacement proposal.
+- Office staff and administrators can record completion from slot start or a no-show from slot end. These actions retain the original reservation. Elapsed time alone leaves the booking status unchanged.
+- PostgreSQL acceptance tests cover ownership, stale revisions, mismatched reservations, the cutoff and attendance boundaries, and conflicts with ordinary acceptance and competing bookings. Forced write failures verify rollback for cancellation, original-booking updates, and replacement confirmation. [CURRENT_TASK.md](CURRENT_TASK.md)
+- The initial focused booking, security, and persistence suite passed all 134 tests. The final targeted rerun passed all 10 tests, and the final `mvn test` run passed all 389 tests with zero failures, errors, or skips using disposable PostgreSQL 18.6.
+
+## Patient appointment booking verified on 2026-12-10
+
+- Patients can accept or reject their own proposal, request an alternative, and read the confirmed booking. Replacements exclude the rejected interval before ranking and preserve urgency routing and planned-service bypass. Patient responses continue to omit triage scores, bands, and audit history.
+- Confirmation and its matching reservation commit in one transaction. PostgreSQL locks serialize competing bookings for the same patient or exclusive resource. Acceptance rechecks the clock, resource availability, and patient overlap after acquiring the locks. An availability conflict commits the reset to `AWAITING_PROPOSAL` before HTTP 409.
+- PostgreSQL tests verified races for a shared patient, doctor, nurse, or room, successful adjacent and shared-facility bookings, and rollback after a failed confirmation write. All 102 focused tests and all 362 Maven tests passed with zero failures, errors, or skips, using disposable PostgreSQL 18.6 where applicable. [CURRENT_TASK.md](CURRENT_TASK.md)
+
 ## Automatic patient appointment processing verified on 2026-12-10
 
 - Patient submission now starts the existing mock triage automatically after successful validation for consenting consultations and follow-ups. Validation, assessment, and proposal or referral share the submission transaction. Planned services retain their direct proposal path and bypass triage.
@@ -13,7 +48,7 @@
 
 - Successful planned-service validation and eligible triage completion or retry now submit the highest-ranked suitable proposal directly to the patient. The existing appointment transaction saves the proposal and advances to `AWAITING_PATIENT_RESPONSE`. Empty searches preserve the current workflow, including urgent same-day referral.
 - Proposal submission enforces system-selected resources and the configured visit duration while preserving patient intake. The existing owned appointment response shows the active proposal and includes `doctorId` and `nurseId` when assigned. Patient-facing responses omit triage scores, urgency bands, and assessment audit data.
-- PostgreSQL tests verified proposal persistence, competing writes, and rollback of the appointment and assessment. All 138 focused tests and all 337 Maven tests passed with zero failures, errors, or skips, including integration tests against disposable PostgreSQL 18.6. Booking and staff monitoring remain deferred. [CURRENT_TASK.md](CURRENT_TASK.md)
+- PostgreSQL tests verified proposal persistence, competing writes, and rollback of the appointment and assessment. All 138 focused tests and all 337 Maven tests passed with zero failures, errors, or skips, including integration tests against disposable PostgreSQL 18.6. [PostgreSQL triage and proposal tests](src/test/java/com/patientportal/infrastructure/persistence/postgres/triage/PostgresAppointmentTriageServiceTest.java)
 
 ## Urgency-based scheduling verified on 2026-12-09
 
@@ -150,27 +185,28 @@ Compared [SPECIFICATION.md](SPECIFICATION.md), [AGENTS.md](AGENTS.md), and [CURR
 | Account provisioning (AUTH-01–03) | Source confirms internal provisioning for established patients and active, eligible staff, with email matching and duplicate-account checks. The roles are PATIENT, OFFICE_STAFF, and ADMIN. BCrypt hashes are used for login, inactive accounts are rejected, and there is no public registration endpoint. |
 | JWT authentication and authorization (AUTH-04–06) | Login, bearer validation, exact expiry, current account and role checks, HTTP 401/403, and profile ownership are covered by the authentication suite. |
 | Appointment persistence and draft data (APT-01–03, §3) | PostgreSQL stores the full aggregate using relational columns and collection tables. Tests verify incomplete drafts, null and empty collections, order and duplicates, precise timestamps, historical states, ownership on lookup, and concurrent update rejection on the same appointment. The entity mapping declares uniqueness for request references and appointment numbers. |
-| Patient appointment request API (APT-01–06, §13) | A patient can create, read, edit, submit, and reopen their own request over HTTP. Validation, status tracking by ID, role checks, and ownership are verified. |
+| Patient appointment request API (APT-01–06, §13) | A patient can create, list, read, edit, submit, and reopen their own requests over HTTP. The owner-only list includes incomplete drafts. |
+| Staff appointment monitoring (SCH-03, TRI-03–04, §13) | Office staff and administrators can see counts, search and filter submitted appointments, review assessment details, and retry eligible pending triage. |
+| Insurance verification and record viewing (REC-01–03) | Patient-owned insurance submissions, manual office staff verification, and read-only bill and lab report access use PostgreSQL. Synthetic dev fixtures supply example records. |
+| In-portal reminders and alerts (NOT-01–03) | Administrator lead-time settings, scheduled reminders, appointment and insurance alerts, and the patient notification feed use PostgreSQL. |
 
 ### Partial
 
 | Requirement | Implemented and remaining |
 | --- | --- |
 | Patient profile (PAT-01–03) | GET and PUT select the patient from the authenticated principal. The JWT suite verifies HTTP profile ownership using mocked repositories. PUT validates contact fields and preserves name and email. When address or emergency contact is omitted, the nested DTO has no required-object constraint and the controller can throw a server error. Staff-verified changes and profile persistence across restart remain unverified. |
-| Scheduling and attendance (SCH-01–06, LIFE-01–03, V5–V8) | Appointment guards proposals, acceptance, reservation failure, confirmation, cancellation, rescheduling, completion, and no-show. A patient-overlap helper and a provisional 24-hour cutoff exist. Single-resource availability and read-only slot generation are verified. Specialty checks, matching reservation verification, cross-appointment locking, coordinated release, atomic replacement booking, and patient or staff APIs for these operations remain pending. |
+| Scheduling and attendance (SCH-01–06, LIFE-01–03, V5–V8) | Availability, slot generation, proposal responses, atomic booking and modification, upcoming appointments, history, staff attendance, and concurrent overlap protection are implemented. The provisional 24-hour cutoff includes the exact deadline. Specialty checks remain pending. |
 
 ### Pending
 
-- **Further appointment and staff APIs (§§9–10, 13).** Appointment lists and history, proposal responses, and authorized staff workflows remain pending.
 - **Trained ML and clinical handoff (TRI-01–06).** The internal mock workflow and assessment persistence are verified. Approved clinical inputs and privacy checks for real inference, trained model integration, and the clinical escalation and handoff workflow remain pending.
-- **Resource reservation integration (SCH, LIFE).** The aggregate and PostgreSQL adapter are verified. Booking coordination and conflict prevention across reservations remain pending.
-- **Records and notifications (REC, NOT).** InsurancePolicy, Bill, LabReport, Notification, their access-controlled workflows, and reminder administration are pending.
+- **Records (REC).** Production ingestion of bills and lab reports remains pending.
 - **Frontend and deployment (§§3, 13–14).** React, deployment CORS settings, controlled schema migrations, and production privacy and clinical readiness checks are pending.
 
 ### Inconsistencies with the requirements
 
 - **Schema auto-update is still enabled by default.** The demo-data runner requires active `dev`. Hibernate schema auto-update remains in base configuration. [application.properties](src/main/resources/application.properties)
-- **PAT-02 and booking safeguards.** A missing nested contact object can fail in the controller instead of being rejected as invalid input. The specification requires prevention of overlapping bookings, while current optimistic locking protects edits to one appointment row and the patient-overlap helper is unwired. [PatientProfileUpdateRequest.java](src/main/java/com/patientportal/presentation/dto/request/PatientProfileUpdateRequest.java) · [AppointmentValidationService.java](src/main/java/com/patientportal/domain/appointment/service/AppointmentValidationService.java)
+- **PAT-02.** A missing nested contact object can fail in the controller instead of being rejected as invalid input. [PatientProfileUpdateRequest.java](src/main/java/com/patientportal/presentation/dto/request/PatientProfileUpdateRequest.java)
 - **Documentation naming.** The legacy workflow in AGENTS.md references PROJECT_SPECIFICATION.md, while its spec-driven workflow and the actual file use SPECIFICATION.md. [AGENTS.md](AGENTS.md)
 
 ### Review verification

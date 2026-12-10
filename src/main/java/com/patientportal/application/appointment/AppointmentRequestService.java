@@ -6,6 +6,7 @@ import com.patientportal.application.appointment.exception.AppointmentNotFoundEx
 import com.patientportal.application.identity.AuthenticatedUser;
 import com.patientportal.application.triage.AppointmentTriageService;
 import com.patientportal.domain.appointment.model.Appointment;
+import com.patientportal.domain.appointment.model.AppointmentSummary;
 import com.patientportal.domain.appointment.model.TriageConsent;
 import com.patientportal.domain.appointment.model.ValidationResult;
 import com.patientportal.domain.appointment.repository.AppointmentRepository;
@@ -19,6 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -105,6 +107,22 @@ public class AppointmentRequestService {
             String appointmentId
     ) {
         return findOwnedAppointment(user, appointmentId);
+    }
+
+    Appointment findOwnedForMutation(AuthenticatedUser user, String appointmentId) {
+        Appointment appointment = findOwnedAppointment(user, appointmentId);
+        ensureActivePatientAccount(user);
+        return appointment;
+    }
+
+    @Transactional(readOnly = true)
+    public List<AppointmentSummary> listMyRequests(AuthenticatedUser user) {
+        ensureActivePatientAccount(user);
+        return appointmentRepository.findByPatientId(user.holderId()).stream()
+                .map(AppointmentSummary::from)
+                .sorted(Comparator.comparing(AppointmentSummary::updatedAt).reversed()
+                        .thenComparing(AppointmentSummary::appointmentId))
+                .toList();
     }
 
     @Transactional
@@ -204,7 +222,8 @@ public class AppointmentRequestService {
         return appointment;
     }
 
-    private void ensureActivePatientAccount(AuthenticatedUser user) {
+    void ensureActivePatientAccount(AuthenticatedUser user) {
+        ensurePatient(user);
 
         UserAccount account = accountRepository
                 .findById(user.accountId())

@@ -5,6 +5,7 @@ import com.patientportal.domain.appointment.exception.AppointmentStatusConflictE
 import com.patientportal.domain.appointment.model.Appointment;
 import com.patientportal.domain.appointment.model.AppointmentProposal;
 import com.patientportal.domain.appointment.model.AppointmentStatus;
+import com.patientportal.domain.appointment.model.TimeSlot;
 import com.patientportal.domain.appointment.model.VisitType;
 import com.patientportal.domain.appointment.repository.AppointmentRepository;
 import com.patientportal.domain.triage.model.TriageAssessmentStatus;
@@ -56,6 +57,12 @@ public class AppointmentSchedulingService {
     List<AppointmentProposal> findCandidates(
             Appointment appointment, LocalDateTime now, LocalDate from, LocalDate through, int maxResults
     ) {
+        return findCandidates(appointment, now, from, through, maxResults, null);
+    }
+
+    List<AppointmentProposal> findCandidates(
+            Appointment appointment, LocalDateTime now, LocalDate from, LocalDate through, int maxResults, TimeSlot excluded
+    ) {
         String appointmentId = appointment.getAppointmentId();
         AppointmentStatus status = appointment.getStatus();
         if (status == AppointmentStatus.REFERRED_TO_CLINICAL_STAFF) {
@@ -67,16 +74,18 @@ public class AppointmentSchedulingService {
             throw new AppointmentStatusConflictException("Appointment is not ready for scheduling");
         }
         if (!visitType.usesMlTriage()) {
-            return slots.generate(visitType, appointment.getPreferences(), now, from, through, maxResults);
+            return generate(appointment, visitType, now, from, through, maxResults, excluded);
         }
         if (appointment.getTriageConsent() == null || !appointment.getTriageConsent().isComplete()) {
             throw new AppointmentStatusConflictException("Scheduling a triaged visit requires affirmative consent");
         }
 
         return switch (completedUrgency(appointmentId)) {
-            case ROUTINE -> slots.generate(visitType, appointment.getPreferences(), now, from, through, maxResults);
-            case SOON -> slots.generateEarliest(visitType, appointment.getPreferences(), now, from, through, maxResults);
-            case URGENT -> sameDayOrRefer(appointment, visitType, now, maxResults);
+            case ROUTINE -> generate(appointment, visitType, now, from, through, maxResults, excluded);
+            case SOON -> excluded == null
+                    ? slots.generateEarliest(visitType, appointment.getPreferences(), now, from, through, maxResults)
+                    : slots.generateEarliest(visitType, appointment.getPreferences(), now, from, through, maxResults, excluded);
+            case URGENT -> sameDayOrRefer(appointment, visitType, now, maxResults, excluded);
             case EMERGENCY -> List.of();
         };
     }
@@ -90,14 +99,22 @@ public class AppointmentSchedulingService {
     }
 
     private List<AppointmentProposal> sameDayOrRefer(
-            Appointment appointment, VisitType visitType, LocalDateTime now, int maxResults
+            Appointment appointment, VisitType visitType, LocalDateTime now, int maxResults, TimeSlot excluded
     ) {
         LocalDate today = now.toLocalDate();
-        List<AppointmentProposal> candidates =
-                slots.generate(visitType, appointment.getPreferences(), now, today, today, maxResults);
+        List<AppointmentProposal> candidates = generate(appointment, visitType, now, today, today, maxResults, excluded);
         if (candidates.isEmpty()) {
             appointment.referWhenUrgentSlotUnavailable(now);
         }
         return candidates;
+    }
+
+    private List<AppointmentProposal> generate(
+            Appointment appointment, VisitType visitType, LocalDateTime now,
+            LocalDate from, LocalDate through, int maxResults, TimeSlot excluded
+    ) {
+        return excluded == null
+                ? slots.generate(visitType, appointment.getPreferences(), now, from, through, maxResults)
+                : slots.generate(visitType, appointment.getPreferences(), now, from, through, maxResults, excluded);
     }
 }

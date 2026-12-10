@@ -1,19 +1,20 @@
 package com.patientportal.infrastructure.persistence.postgres.appointment;
 
 import com.patientportal.application.appointment.AppointmentSchedulingService;
+import com.patientportal.application.appointment.AppointmentBookingService;
 import com.patientportal.application.appointment.AutomaticAppointmentProposalService;
 import com.patientportal.application.appointment.SlotGenerationService;
-import com.patientportal.domain.appointment.policy.VisitSchedulingPolicy;
+import com.patientportal.config.DomainServiceConfig;
+import com.patientportal.domain.staff.repository.StaffRepository;
 import com.patientportal.application.triage.AppointmentTriageService;
 import com.patientportal.application.appointment.AppointmentRequestService;
 import com.patientportal.application.appointment.command.UpdateAppointmentDraftCommand;
 import com.patientportal.application.appointment.exception.AppointmentAccessDeniedException;
 import com.patientportal.application.appointment.exception.AppointmentNotFoundException;
 import com.patientportal.application.identity.AuthenticatedUser;
+import com.patientportal.application.notification.NotificationAlerts;
 import com.patientportal.domain.appointment.model.*;
-import com.patientportal.domain.appointment.policy.ClinicSchedulingPolicy;
 import com.patientportal.domain.appointment.repository.AppointmentRepository;
-import com.patientportal.domain.appointment.service.AppointmentValidationService;
 import com.patientportal.domain.identity.model.AccountHolderType;
 import com.patientportal.domain.identity.model.AccountStatus;
 import com.patientportal.domain.identity.model.UserAccount;
@@ -25,6 +26,26 @@ import com.patientportal.infrastructure.persistence.postgres.appointment.adapter
 import com.patientportal.infrastructure.persistence.postgres.appointment.entity.AppointmentJpaEntity;
 import com.patientportal.infrastructure.persistence.postgres.appointment.mapper.AppointmentMapper;
 import com.patientportal.infrastructure.persistence.postgres.appointment.repository.AppointmentJpaRepository;
+import com.patientportal.infrastructure.persistence.postgres.notification.adapter.PostgresNotificationRepository;
+import com.patientportal.infrastructure.persistence.postgres.notification.adapter.PostgresReminderSettingsRepository;
+import com.patientportal.infrastructure.persistence.postgres.notification.entity.NotificationJpaEntity;
+import com.patientportal.infrastructure.persistence.postgres.notification.mapper.NotificationMapper;
+import com.patientportal.infrastructure.persistence.postgres.notification.repository.NotificationJpaRepository;
+import com.patientportal.infrastructure.persistence.postgres.patient.entity.PatientJpaEntity;
+import com.patientportal.infrastructure.persistence.postgres.patient.repository.PatientJpaRepository;
+import com.patientportal.infrastructure.persistence.postgres.reservation.adapter.PostgresBookingLocks;
+import com.patientportal.infrastructure.persistence.postgres.reservation.adapter.PostgresResourceReservationRepository;
+import com.patientportal.infrastructure.persistence.postgres.reservation.entity.ResourceReservationJpaEntity;
+import com.patientportal.infrastructure.persistence.postgres.reservation.mapper.ResourceReservationMapper;
+import com.patientportal.infrastructure.persistence.postgres.reservation.repository.ResourceReservationJpaRepository;
+import com.patientportal.infrastructure.persistence.postgres.resource.adapter.PostgresFacilityRepository;
+import com.patientportal.infrastructure.persistence.postgres.resource.adapter.PostgresRoomRepository;
+import com.patientportal.infrastructure.persistence.postgres.resource.adapter.PostgresWorkingScheduleRepository;
+import com.patientportal.infrastructure.persistence.postgres.resource.entity.FacilityJpaEntity;
+import com.patientportal.infrastructure.persistence.postgres.resource.mapper.FacilityMapper;
+import com.patientportal.infrastructure.persistence.postgres.resource.mapper.RoomMapper;
+import com.patientportal.infrastructure.persistence.postgres.resource.mapper.WorkingScheduleMapper;
+import com.patientportal.infrastructure.persistence.postgres.resource.repository.FacilityJpaRepository;
 import com.patientportal.infrastructure.persistence.postgres.triage.adapter.PostgresTriageAssessmentRepository;
 import com.patientportal.infrastructure.persistence.postgres.triage.entity.TriageAssessmentJpaEntity;
 import com.patientportal.infrastructure.persistence.postgres.triage.mapper.TriageAssessmentMapper;
@@ -523,10 +544,18 @@ class PostgresAppointmentRepositoryTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableTransactionManagement
-    @EnableJpaRepositories(basePackageClasses = {AppointmentJpaRepository.class, TriageAssessmentJpaRepository.class})
+    @EnableJpaRepositories(basePackageClasses = {AppointmentJpaRepository.class, TriageAssessmentJpaRepository.class,
+            ResourceReservationJpaRepository.class, FacilityJpaRepository.class, PatientJpaRepository.class,
+            NotificationJpaRepository.class})
     @Import({AppointmentMapper.class, PostgresAppointmentRepository.class, AppointmentRequestService.class,
             AppointmentSchedulingService.class, AutomaticAppointmentProposalService.class, AppointmentTriageService.class,
-            PostgresTriageAssessmentRepository.class, TriageAssessmentMapper.class, MockTriageEngine.class})
+            PostgresTriageAssessmentRepository.class, TriageAssessmentMapper.class, MockTriageEngine.class,
+            DomainServiceConfig.class, AppointmentBookingService.class, PostgresBookingLocks.class,
+            PostgresResourceReservationRepository.class, ResourceReservationMapper.class,
+            PostgresFacilityRepository.class, PostgresRoomRepository.class, PostgresWorkingScheduleRepository.class,
+            FacilityMapper.class, RoomMapper.class, WorkingScheduleMapper.class,
+            NotificationAlerts.class, NotificationMapper.class, PostgresNotificationRepository.class,
+            PostgresReminderSettingsRepository.class})
     static class Config {
         @Bean
         DataSource dataSource() {
@@ -546,7 +575,9 @@ class PostgresAppointmentRepositoryTest {
             var factory = new LocalContainerEntityManagerFactoryBean();
             factory.setDataSource(source);
             factory.setPackagesToScan(AppointmentJpaEntity.class.getPackageName(),
-                    TriageAssessmentJpaEntity.class.getPackageName());
+                    TriageAssessmentJpaEntity.class.getPackageName(), ResourceReservationJpaEntity.class.getPackageName(),
+                    FacilityJpaEntity.class.getPackageName(), PatientJpaEntity.class.getPackageName(),
+                    NotificationJpaEntity.class.getPackageName());
             factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
             factory.setJpaPropertyMap(Map.of("hibernate.default_schema", schema, "hibernate.hbm2ddl.auto", "update",
                     "hibernate.hbm2ddl.halt_on_error", true));
@@ -574,19 +605,8 @@ class PostgresAppointmentRepositoryTest {
         }
 
         @Bean
-        VisitSchedulingPolicy visitSchedulingPolicy() {
-            return new VisitSchedulingPolicy();
-        }
-
-        @Bean
-        ClinicSchedulingPolicy clinicSchedulingPolicy() {
-            return new ClinicSchedulingPolicy();
-        }
-
-        @Bean
-        AppointmentValidationService appointmentValidationService(
-                AppointmentRepository repository, PatientRepository patientRepository, ClinicSchedulingPolicy clinicPolicy) {
-            return new AppointmentValidationService(patientRepository, repository, clinicPolicy);
+        StaffRepository staffRepository() {
+            return mock(StaffRepository.class);
         }
     }
 }

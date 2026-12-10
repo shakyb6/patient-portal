@@ -2,14 +2,22 @@ package com.patientportal.infrastructure.persistence.postgres.appointment.adapte
 
 import com.patientportal.domain.appointment.model.Appointment;
 import com.patientportal.domain.appointment.model.AppointmentState;
+import com.patientportal.domain.appointment.model.AppointmentStatus;
+import com.patientportal.domain.appointment.model.VisitType;
 import com.patientportal.domain.appointment.repository.AppointmentRepository;
 import com.patientportal.infrastructure.persistence.postgres.appointment.entity.AppointmentJpaEntity;
 import com.patientportal.infrastructure.persistence.postgres.appointment.mapper.AppointmentMapper;
 import com.patientportal.infrastructure.persistence.postgres.appointment.repository.AppointmentJpaRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Repository
@@ -17,6 +25,8 @@ import java.util.Optional;
 public class PostgresAppointmentRepository implements AppointmentRepository {
     private final AppointmentJpaRepository jpaRepository;
     private final AppointmentMapper mapper;
+    @PersistenceContext
+    private EntityManager entityManager;
 
     public PostgresAppointmentRepository(AppointmentJpaRepository jpaRepository, AppointmentMapper mapper) {
         this.jpaRepository = jpaRepository;
@@ -52,6 +62,14 @@ public class PostgresAppointmentRepository implements AppointmentRepository {
     }
 
     @Override
+    public Optional<Appointment> reloadById(String appointmentId) {
+        return jpaRepository.findById(appointmentId).map(entity -> {
+            entityManager.refresh(entity);
+            return mapper.toDomain(entity);
+        });
+    }
+
+    @Override
     public Optional<Appointment> findByRequestReference(String requestReference) {
         if (requestReference == null || requestReference.isBlank()) {
             return Optional.empty();
@@ -75,5 +93,26 @@ public class PostgresAppointmentRepository implements AppointmentRepository {
     @Override
     public List<Appointment> findAll() {
         return jpaRepository.findAll().stream().map(mapper::toDomain).toList();
+    }
+
+    @Override
+    public AppointmentPage searchSubmitted(String identifier, AppointmentStatus status, VisitType visitType,
+                                           int page, int size) {
+        var result = jpaRepository.searchSubmitted(identifier, status, visitType, PageRequest.of(page, size));
+        return new AppointmentPage(result.getContent().stream().map(mapper::toSummary).toList(), result.getTotalElements());
+    }
+
+    @Override
+    public Map<AppointmentStatus, Long> countSubmittedByStatus() {
+        Map<AppointmentStatus, Long> counts = new EnumMap<>(AppointmentStatus.class);
+        jpaRepository.countSubmittedByStatus().forEach(count -> counts.put(count.getStatus(), count.getTotal()));
+        return counts;
+    }
+
+    @Override
+    public List<ReminderCandidate> findConfirmedReminderCandidates(LocalDateTime from, LocalDateTime until) {
+        return jpaRepository.findConfirmedReminderCandidates(from, until).stream()
+                .map(candidate -> new ReminderCandidate(candidate.getAppointmentId(), candidate.getPatientId()))
+                .toList();
     }
 }

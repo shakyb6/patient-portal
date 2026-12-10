@@ -2,6 +2,7 @@ package com.patientportal;
 
 import com.patientportal.infrastructure.initialization.DemoAccountInitializer;
 import com.patientportal.infrastructure.initialization.DemoPatientInitializer;
+import com.patientportal.infrastructure.initialization.DemoRecordsInitializer;
 import com.patientportal.infrastructure.initialization.DemoResourceInitializer;
 import com.patientportal.infrastructure.initialization.DemoStaffInitializer;
 
@@ -32,6 +33,7 @@ public class PatientPortalApplication {
             DemoPatientInitializer patientInitializer,
             DemoStaffInitializer staffInitializer,
             DemoResourceInitializer resourceInitializer,
+            DemoRecordsInitializer recordsInitializer,
             DemoAccountInitializer accountInitializer
     ) {
         return args -> {
@@ -46,6 +48,8 @@ public class PatientPortalApplication {
             staffInitializer.initialize();
 
             resourceInitializer.initialize();
+
+            recordsInitializer.initialize();
 
             accountInitializer.initialize();
 

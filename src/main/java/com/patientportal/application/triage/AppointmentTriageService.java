@@ -65,7 +65,7 @@ public class AppointmentTriageService {
     }
 
     @Transactional
-    public void retry(String appointmentId) {
+    public Appointment retry(String appointmentId) {
         Appointment appointment = loadAppointment(appointmentId);
         var history = assessments.findByAppointmentId(appointmentId);
         if (history.size() != 1 || history.getFirst().getStatus() != TriageAssessmentStatus.PENDING_REVIEW) {
@@ -75,6 +75,7 @@ public class AppointmentTriageService {
         Instant retriedAt = Instant.now();
         appointment.retryTriage(localTime(retriedAt));
         scoreAndSave(appointment, history.getFirst().retry(retriedAt));
+        return appointment;
     }
 
     private Appointment loadAppointment(String appointmentId) {

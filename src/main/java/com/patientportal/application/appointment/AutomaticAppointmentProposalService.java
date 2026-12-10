@@ -3,6 +3,7 @@ package com.patientportal.application.appointment;
 import com.patientportal.domain.appointment.model.Appointment;
 import com.patientportal.domain.appointment.model.AppointmentProposal;
 import com.patientportal.domain.appointment.model.AppointmentStatus;
+import com.patientportal.domain.appointment.model.TimeSlot;
 import com.patientportal.domain.appointment.model.VisitType;
 import com.patientportal.domain.appointment.policy.ClinicSchedulingPolicy;
 import com.patientportal.domain.appointment.policy.VisitSchedulingPolicy;
@@ -31,6 +32,11 @@ public class AutomaticAppointmentProposalService {
     // The triggering use case persists this appointment in the same transaction.
     @Transactional(propagation = Propagation.MANDATORY)
     public void submitIfReady(Appointment appointment, LocalDateTime now) {
+        submitIfReady(appointment, now, null);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void submitIfReady(Appointment appointment, LocalDateTime now, TimeSlot excluded) {
         VisitType visitType = appointment.getIntake() == null ? null : appointment.getIntake().visitType();
         AppointmentStatus status = appointment.getStatus();
         if (visitType == null || (status != AppointmentStatus.AWAITING_PROPOSAL
@@ -39,8 +45,10 @@ public class AutomaticAppointmentProposalService {
         }
 
         LocalDate today = now.toLocalDate();
-        List<AppointmentProposal> candidates = scheduling.findCandidates(
-                appointment, now, today, today.plusDays(clinicPolicy.getMaxBookingDays()), 1);
+        LocalDate through = today.plusDays(clinicPolicy.getMaxBookingDays());
+        List<AppointmentProposal> candidates = excluded == null
+                ? scheduling.findCandidates(appointment, now, today, through, 1)
+                : scheduling.findCandidates(appointment, now, today, through, 1, excluded);
         if (candidates.isEmpty()) {
             return;
         }
