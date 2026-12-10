@@ -1,70 +1,32 @@
-# Patient Portal React Frontend
+# Separate patient and staff sign-in
 
-**Status** — Proposed. Implementation approval is pending.
+**Status** — Implemented and verified on 2026-12-10.
 
 ## Objective
 
-Build one React application with patient, office staff, and administrator portals. Use Vite, TypeScript, React Router, Axios, the Context API, and Bootstrap. Connect the frontend to the existing Spring Boot APIs. Keep the current mock triage engine for this frontend increment and defer trained ML integration. [SPECIFICATION.md](SPECIFICATION.md#13-api-and-frontend-requirements) · [PROGRESS.md](PROGRESS.md)
+Provide distinct patient and staff login pages using the existing Bootstrap layout, shared `SignIn` form, Axios client, and authentication Context. The Spring Boot API remains the authority for account eligibility, roles, and patient ownership. [Specification §5 and §13](SPECIFICATION.md) · [Verified frontend baseline](PROGRESS.md)
 
-## Verified backend baseline
+## Routes and roles
 
-- `POST /api/auth/login` accepts email and password and returns `accessToken`, `tokenType`, and `expiresIn`. `GET /api/auth/me` returns the current account, holder, and roles. Access tokens last 15 minutes. The backend has no refresh or logout endpoint.
-- Patient APIs cover appointment drafts, submission, proposal responses, booking changes, upcoming appointments, history, profile, insurance, bills, lab reports, and notifications. Appointment request validation can return HTTP 200 with `INVALID` and `validationErrors`. Booking and attendance mutations accept the original `updatedAt` value as `expectedUpdatedAt`.
-- `OFFICE_STAFF` and `ADMIN` can use staff appointment routes. Insurance verification requires `OFFICE_STAFF`. Only `ADMIN` can use reminder settings. There are no public clinician, facility, or available-slot discovery endpoints.
-- The repository has no existing frontend scaffold. The backend has no configured CORS policy for a separate frontend origin.
+| Login page | Accepted roles from `GET /api/auth/me` | Default destination |
+| --- | --- | --- |
+| `/login/patient` | `PATIENT` | `/patient` |
+| `/login/staff` | `OFFICE_STAFF` or `ADMIN` | `/admin` for administrators, `/staff` for office staff |
 
-## Frontend structure and authentication
+Keep `/login` as a shortcut to patient sign-in and keep it as the signed-out entry point from `/`. Give each login page a distinct heading and a link to the other page. Redirect signed-out visits to `/patient` to patient sign-in and visits to `/staff` or `/admin` to staff sign-in. After login, restore the requested route only if it belongs to that portal and the account has access. Otherwise use the default destination.
 
-- Add a standalone `frontend/` Vite project. Use a single Bootstrap stylesheet, shared layout and feedback components, and pages grouped by feature. Keep form and page state local. Use Context for authentication and session state.
-- Use React Router with a public sign-in route and protected patient, staff, and admin sections. Build navigation from the roles returned by `GET /api/auth/me`. Admins land on the reminder settings portal and can also open staff appointment monitoring. Expose insurance review only to accounts with `OFFICE_STAFF`. The server remains the authority for permissions and ownership.
-- Use one Axios client with relative `/api` URLs and the `Authorization: Bearer` header for authenticated requests. Use the Vite development proxy for `/api`. For deployment, assume a same-origin reverse proxy or static host with `/api` forwarded to Spring Boot and SPA route fallback. A separate-origin deployment requires an explicit CORS decision.
-- Keep the access token and current user in memory. Refreshing or closing the tab requires sign-in again. Clear the session on logout, at token expiry, or on an authenticated HTTP 401. Show a permission error for 403 without clearing the session. Keep tokens and credentials out of browser storage, logs, and frontend configuration.
-- Provide accessible Bootstrap forms, clear loading and empty states, and error feedback for 400, 403, 404, 409, network failures, and validation results. Prevent repeated submissions while a write is pending. Reload server state after conflicts and leave retries explicit. Display clinic-local appointment times without shifting them to browser UTC. Preserve the original timestamp strings for concurrency requests.
+## Proposed implementation
 
-## Functional milestones
+1. Parameterize the existing login route and `SignIn` form with the portal being used. Keep the current fields, validation, pending state, and credential and network error handling.
+2. Use the same `POST /api/auth/login` request to obtain a JWT, then send it to `GET /api/auth/me` in the bearer header. Check the returned roles against the selected login page before storing the user or activating the token in Context. On mismatch, discard the candidate token and keep the user signed out on the current page. Show a message directing them to the other sign-in page. A pending attempt from a page the user has left must never activate a session.
+3. Preserve the existing role guards, token expiry, 401 and 403 handling, and local sign-out. Return users to the relevant login page when their session ends. Keep tokens and credentials out of browser storage, URLs, and logs. Use the existing Vite proxy and backend endpoints as implemented.
 
-### 1. App shell and sign-in
+## Acceptance criteria
 
-- Set up the Vite React TypeScript project, Bootstrap, Axios, routing, shared layout, navigation, and session context.
-- Connect `POST /api/auth/login` and `GET /api/auth/me`. Route patients, office staff, and administrators to their respective landing pages. Add an unauthorized page and a route for unknown URLs.
-- Verify valid and invalid sign-in, direct navigation to protected routes, local logout, exact server expiry handling, and role-specific navigation.
+- [x] Each login page identifies its audience and links to the other. The root and legacy `/login` lead signed-out users to patient sign-in.
+- [x] Synthetic patient, office staff, and administrator accounts can sign in on their allowed pages and reach the expected destinations. Signed-out deep links lead to the appropriate login page. Sign-in restores permitted destinations and falls back to the account's default when the requested route requires a different role.
+- [x] A patient is rejected on the staff page, and office staff and administrators are rejected on the patient page. Each mismatch shows clear feedback, leaves the user signed out, and keeps the candidate token out of Context, browser storage, and subsequent API requests. The user can retry or switch pages. Switching during a pending login cannot activate the abandoned attempt.
+- [x] Verify invalid credentials, expiry, sign-out, authenticated 401, and 403. After a reload, a protected page still requires sign-in. Wrong-role protected routes still show access denied.
+- [x] Run frontend lint and build, the targeted Maven JWT acceptance suite, and browser checks against the existing API using synthetic dev accounts. Record verified results in `PROGRESS.md` after implementation.
 
-### 2. Patient appointment requests and proposals
-
-- Use `GET/POST /api/patient/appointments` for the request list and draft creation. Use `GET/PUT /api/patient/appointments/{id}` for detail and complete draft replacement. Connect `POST /{id}/submit` and `POST /{id}/reopen` for submission and correction.
-- Support all five visit types. Let the patient save incomplete drafts. Use the current intake, clinical context, preference, and consent DTOs. Show ML consent only for `CONSULTATION` and `FOLLOW_UP`, preserve unanswered consent and optional clinical data, and show backend validation errors by field. Scheduling rules, resources, and proposal generation stay on the server.
-- Show active proposals and use `POST /{id}/proposal/accept`, `POST /{id}/proposal/reject`, and `POST /{id}/proposal/alternative` where the current state allows them. Use the current revision for each action. Show the saved patient-facing workflow state and booking details while keeping triage scores, bands, and audit data out of patient screens.
-- Keep facility and clinician preferences optional. Use the returned proposal details and avoid requiring a resource picker or a client-side slot calendar.
-
-### 3. Patient booking lifecycle
-
-- Show `GET /api/patient/appointments/upcoming` and `GET /api/patient/appointments/history`, including retained booking details, cancellation reasons, and replacement links where returned.
-- Connect `POST /api/patient/appointments/{id}/cancel` with a reason and the last known revision. For `POST /{id}/reschedule`, select an existing same-type replacement proposal and pass both appointment revisions. Keep this action distinct from regular acceptance. The server enforces timing, availability, and the non-overlap rule. On failure, refresh both records and show their saved states.
-- Verify the patient can see the original and replacement in the expected lists. Exercise expired or conflicting proposals, stale revisions, and failed rescheduling.
-
-### 4. Patient profile, records, and notifications
-
-- View `GET /api/patient/profile` and edit supported contact fields with `PUT /api/patient/profile`. Send phone, address, and emergency contact in the same request. Collect complete nested data before submitting. Show established identity fields as read-only.
-- Connect `GET/POST /api/patient/insurance` and `GET /api/patient/insurance/{id}` for insurance submissions, status, and rejection reason. A correction creates a new submission.
-- Use the list and detail GET routes under `/api/patient/bills` and `/api/patient/lab-reports`. Keep both read-only and show lab result text as plain text on the detail page.
-- Show the paginated feed from `GET /api/patient/notifications`. Link to the relevant owned appointment or insurance item where the API returns a source ID. Fetch when entering the feed and allow manual refresh.
-
-### 5. Office staff operations
-
-- Use `GET /api/staff/appointments/dashboard` for status counts and `GET /api/staff/appointments` for paginated results. Send the existing identifier query, status, visit type, page, and size. Use `GET /{id}` for details and `GET /{id}/triage` for saved staff-only assessment information.
-- Connect `POST /{id}/triage/retry`, `POST /{id}/complete`, and `POST /{id}/no-show` with the current revision. Expose actions for the applicable state and render the actual server outcome, including pending triage and conflict responses.
-- Connect the pending queue and detail routes under `/api/staff/insurance`. After staff verify with the insurer outside the portal, use `POST /{id}/decision` to record `VERIFIED` or `REJECTED`. Require the patient-facing reason for rejection. Reload the queue and detail after decisions or conflicts.
-
-### 6. Administrator reminder settings
-
-- Use `GET/PUT /api/admin/reminder-settings` for the shared `daysBefore` setting. Show the unset state, validate integers from 1 to 90, and confirm the saved value. Keep the administrator section focused on the settings endpoint and existing authorized staff monitoring.
-
-## Verification and scope
-
-- [ ] Build and type-check the frontend. Verify the Vite proxy against the existing Spring Boot API using synthetic data and dev-profile accounts.
-- [ ] Test authentication and request handling for login, logout, expiry, 401, 403, and role-specific navigation. Verify patients cannot access staff views and admin-only users cannot review insurance.
-- [ ] Run browser smoke tests for the milestones with at least two synthetic patients, an office staff user, and an administrator. Cover conditional consent, booking conflicts, ordinary acceptance versus rescheduling, read-only records, notification ownership, retry, attendance, insurance review, and reminder settings.
-- [ ] Verify the interface is usable with keyboard navigation and at mobile and desktop sizes. Confirm drafts, server errors, and sensitive fields display only in their intended roles.
-- [ ] Record completed milestones, test results, and any API gaps in PROGRESS.md after verification.
-
-The MVP uses the existing backend and mock triage. Trained ML, clinical handoff coordination, new resource discovery or administration APIs, profile approval, email, messaging, refills, payments, and record authoring remain deferred. Wait for approval before creating frontend source or changing the backend. [AGENTS.md](AGENTS.md)
+Backend changes, feature screens, and trained ML integration are outside this increment.

@@ -3,6 +3,19 @@
 
 # Patient Portal Progress
 
+## Separate patient and staff sign-in verified on 2026-12-10
+
+- Added `/login/patient` for patients and `/login/staff` for office staff and administrators. Both pages use the shared Bootstrap form and layout. The root and legacy `/login` lead to patient sign-in for signed-out users. Protected links choose the appropriate login and restore the destination when the account has access.
+- The shared Axios client and authentication Context check the roles from `/api/auth/me` before activating the bearer token. A mismatch leaves the user signed out and points to the other login. Leaving the form cancels pending sign-in. Sign-out, expiry, and authenticated 401 return users to the login page they used.
+- Frontend lint and build passed, and all 14 Maven JWT acceptance tests passed. Headless Edge checks used the Vite proxy, Spring Boot, and disposable PostgreSQL 18.6 with synthetic accounts. They verified all allowed and rejected role combinations, cancellation after delaying the `/me` response, absence of bearer authentication and browser storage after rejection, deep links, reloads, sign-out, invalid credentials, a real API 403, and simulated expiry and authenticated 401. [CURRENT_TASK.md](CURRENT_TASK.md)
+
+## Frontend authentication, routing, and layouts verified on 2026-12-10
+
+- Reused the Vite React scaffold and connected sign-in to `POST /api/auth/login` and `GET /api/auth/me` through an Axios client. The token stays in memory and is cleared on sign-out, at JWT expiry, or on a 401 for the active token. Reloading requires sign-in. A 403 displays access denied and keeps the session.
+- Added shared responsive Bootstrap layouts and protected landing pages for patients, office staff, and administrators. An administrator can open the staff section. On sign-in, an allowed deep link takes precedence over the default role landing page.
+- `npm run lint`, `npm run build` (including TypeScript), and all 14 Maven JWT acceptance tests passed. Headless Edge smoke checks used Spring Boot and disposable PostgreSQL 18.6 with synthetic accounts for all three roles. They covered role navigation, direct links, sign-out, reload, invalid input and credentials, pending sign-in, a real API 403, empty browser storage, keyboard navigation, and mobile and desktop layouts. The browser test simulated a network failure, an authenticated 401, and the clock advancing past JWT expiry.
+- Local development uses Vite’s `/api` proxy to Spring Boot on port 8080. Deployment assumes a shared origin with an SPA fallback. Feature screens and trained ML integration remain deferred. [CURRENT_TASK.md](CURRENT_TASK.md)
+
 ## In-portal reminders and alerts verified on 2026-12-10
 
 - Administrators can save a shared lead time of 1–90 calendar days. The hourly job uses the existing clinic clock and runs reminders only on the exact due date for confirmed appointments, lab tests, and immunizations. Reminders start after an administrator configures the setting.
