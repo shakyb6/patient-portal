@@ -3,11 +3,69 @@
 
 # Patient Portal Progress
 
+## Automatic patient appointment processing verified on 2026-12-10
+
+- Patient submission now starts the existing mock triage automatically after successful validation for consenting consultations and follow-ups. Validation, assessment, and proposal or referral share the submission transaction. Planned services retain their direct proposal path and bypass triage.
+- Patient API tests verified consent and authorization gates, engine failure and malformed scores, empty searches, urgency referral, and owner-only proposal access. Responses omit triage scores, bands, and audit history.
+- PostgreSQL verified a single committed assessment and proposal after competing submissions and rollback of all three changes after a failed write. All 109 focused tests and all 346 Maven tests passed with zero failures, errors, or skips, using disposable PostgreSQL 18.6 where applicable. [CURRENT_TASK.md](CURRENT_TASK.md)
+
+## Automatic proposal submission verified on 2026-12-10
+
+- Successful planned-service validation and eligible triage completion or retry now submit the highest-ranked suitable proposal directly to the patient. The existing appointment transaction saves the proposal and advances to `AWAITING_PATIENT_RESPONSE`. Empty searches preserve the current workflow, including urgent same-day referral.
+- Proposal submission enforces system-selected resources and the configured visit duration while preserving patient intake. The existing owned appointment response shows the active proposal and includes `doctorId` and `nurseId` when assigned. Patient-facing responses omit triage scores, urgency bands, and assessment audit data.
+- PostgreSQL tests verified proposal persistence, competing writes, and rollback of the appointment and assessment. All 138 focused tests and all 337 Maven tests passed with zero failures, errors, or skips, including integration tests against disposable PostgreSQL 18.6. Booking and staff monitoring remain deferred. [CURRENT_TASK.md](CURRENT_TASK.md)
+
+## Urgency-based scheduling verified on 2026-12-09
+
+- Scheduling reads the existing completed triage assessment for an eligible consultation or follow-up. ROUTINE keeps standard preference ranking. SOON ranks earliest suitable starts before preference ties and the result limit. URGENT searches only the remaining clinic-local day. EMERGENCY remains referred and skips scheduling. Validated lab, immunization, and procedure requests bypass triage and use standard scheduling.
+- A successful empty same-day search moves an urgent appointment to `REFERRED_TO_CLINICAL_STAFF` through a guarded appointment transition. Tests verified referral after clinic closure, elapsed slots, and room conflicts even when tomorrow had openings. The completed assessment and audit remain intact. A failed write rolls back the referral.
+- All 84 focused tests passed, including 5 new PostgreSQL urgency cases. The full `mvn test` run passed all 318 tests with zero failures, errors, or skips, including tests against disposable PostgreSQL 18.6. [PostgreSQL urgency tests](src/test/java/com/patientportal/infrastructure/persistence/postgres/reservation/PostgresUrgencySchedulingTest.java)
+
+## Automatic slot generation verified on 2026-12-09
+
+- Added a read-only service that returns existing `AppointmentProposal` values for strictly future slots. It uses visit-type duration and resource requirements, the clinic's booking horizon, and a 15-minute grid anchored at clinic opening.
+- The service discovers active facilities, their own active rooms, and the required active clinicians. It uses the existing availability checks for the entire slot and emits at most one candidate per facility and start time. Clinicians come from the shared pool because the catalog has no facility assignments for staff.
+- Candidates are ranked by preferred facility, doctor, date, and full time-window match, followed by chronological and stable resource-ID order. The result limit is applied after ranking. Valid alternatives are returned when preferences cannot be met.
+- All 27 focused tests passed, including 16 new service cases and 2 new PostgreSQL cases. The full `mvn test` run passed all 282 tests with zero failures, errors, or skips, including integration tests against disposable PostgreSQL 18.6. The generation test verified unchanged appointment and reservation state. [Slot generation tests](src/test/java/com/patientportal/application/appointment/SlotGenerationServiceTest.java)
+
+## Resource availability checks verified on 2026-12-09
+
+- Added a framework-independent check for one resource and one slot. It verifies activity and type, clinic hours, and full weekly schedule coverage. Adjacent periods can cover a slot, and a gap makes it unavailable. Rooms also require an active parent facility.
+- Doctors, nurses, and rooms are exclusive. The PostgreSQL query returns active reservations for the exact resource type and ID, and the domain uses `TimeSlot.overlaps` for exact boundaries. Shared facilities require schedule coverage and skip reservation conflict lookup. PostgreSQL verified that a reservation for one room leaves a second room and the shared facility available for the same slot.
+- All 34 focused tests passed, including 25 new domain cases and 2 new PostgreSQL cases. The full `mvn test` run passed all 264 tests with zero failures, errors, or skips against disposable PostgreSQL 18.6 where applicable. Capacity management and booking coordination remain deferred. [Resource availability tests](src/test/java/com/patientportal/domain/resource/service/ResourceAvailabilityServiceTest.java)
+
+## Visit-type scheduling policy verified on 2026-12-09
+
+- Added a framework-independent `VisitSchedulingPolicy` that returns the existing `ResourceRequirements` and a Java `Duration` for each of the five visit types. The policy uses the visit type alone and rejects missing input.
+- The approved development defaults are 30 minutes for a consultation, 15 minutes for follow-up, lab, or immunization, and 45 minutes for a procedure. Every visit requires a room and facility. Consultation and follow-up require a doctor, lab and immunization require a nurse, and procedures require both.
+- All 6 focused domain tests passed. The full `mvn test` run passed all 237 tests with zero failures, errors, or skips, including the existing integration suites against disposable PostgreSQL 18.6. Applying the policy to appointments and allocating slots remain deferred. [Visit scheduling policy tests](src/test/java/com/patientportal/domain/appointment/policy/VisitSchedulingPolicyTest.java)
+
+## Demo resource initialization verified on 2026-12-09
+
+- The startup runner seeds resources only when `dev` is explicitly active. The initializer uses the existing repositories to add two synthetic doctors, two nurses, two facilities, three rooms, and nine weekly schedules. It creates no clinician accounts.
+- The initializer fills missing compatible fixtures and preserves existing data, including customized staff details, inactive resources, and configured empty schedules. It skips conflicting IDs or email addresses and their dependent fixtures.
+- Resource seeding runs in one serializable transaction. PostgreSQL tests verified that a repeat run creates no duplicates and a late write failure rolls back the entire resource seed while preserving pre-existing data.
+- All 9 focused tests passed, including 5 new PostgreSQL integration cases. The full `mvn test` run passed all 231 tests with zero failures, errors, or skips against disposable PostgreSQL 18.6 where applicable. [PostgreSQL demo initialization tests](src/test/java/com/patientportal/infrastructure/initialization/PostgresDemoResourceInitializerTest.java)
+
+## Resource catalog and working schedule PostgreSQL persistence verified on 2026-12-09
+
+- Added JPA entities, mappers, Spring Data repositories, and PostgreSQL adapters behind the existing facility, room, and schedule interfaces. PostgreSQL enforces the room-to-facility foreign key and one schedule per composite resource type and ID. Catalog updates preserve names and facility membership and reject stale reactivation.
+- Working schedules preserve ordered weekly periods at nanosecond precision and distinguish a configured empty schedule from an absent one. Schedule saves validate clinician IDs and types through the existing Staff repository. Staff records and mappings are unchanged.
+- PostgreSQL tests verified direct foreign-key and unique-key violations, rollback after a failed period write, and optimistic locking when overlapping transactions replace the same schedule. Only the winning periods persisted.
+- All 42 focused cases passed, including 15 new PostgreSQL integration cases. The full `mvn test` run passed all 226 tests against disposable PostgreSQL 18.6 with zero failures, errors, or skips. Availability calculation, slot allocation, booking coordination, APIs, and production migrations remain deferred. [PostgreSQL resource tests](src/test/java/com/patientportal/infrastructure/persistence/postgres/resource/PostgresResourceRepositoryTest.java)
+
+## Resource catalog and working schedules verified on 2026-12-09
+
+- Added immutable `Facility` and `Room` models. Rooms retain their facility ID, and deactivation preserves identity and membership. Doctor and nurse schedules reuse the existing `Staff` ID and derive their resource type from `StaffType`.
+- Added immutable weekly working schedules keyed by resource type and ID. The domain accepts empty schedules, split shifts, and adjacent periods, and rejects invalid times and overlaps on the same weekday. Replacing periods preserves the resource reference and the original schedule.
+- Added domain repository interfaces for facilities, rooms, and working schedules.
+- All 27 focused domain cases passed. The full `mvn test` run passed all 211 tests with zero failures, errors, or skips, including the existing integration suites against disposable PostgreSQL 18.6. [Working schedule domain tests](src/test/java/com/patientportal/domain/resource/model/WorkingScheduleTest.java)
+
 ## Resource reservation PostgreSQL persistence verified on 2026-12-09
 
 - Added a separate JPA entity, mapper, Spring Data repository, and PostgreSQL adapter behind the existing domain repository interface. PostgreSQL stores one allocation row per reservation and resource type. The framework-independent restoration factory validates stored state and restores immutable resource assignments.
 - Reserved and released reservations round trip with exact slot, reservation, and release timestamps. The adapter preserves booking details, permits identical saves, and rejects attempts to remove or replace a stored release. Optimistic locking protects overlapping releases of the same reservation.
-- The 30 focused tests passed, including 7 new PostgreSQL integration cases. The full `mvn test` run against disposable PostgreSQL 18.6 passed all 184 cases with zero failures, errors, or skips. Scheduling, availability, double-booking prevention, booking coordination, and APIs remain pending. [CURRENT_TASK.md](CURRENT_TASK.md)
+- The 30 focused tests passed, including 7 new PostgreSQL integration cases. The full `mvn test` run against disposable PostgreSQL 18.6 passed all 184 cases with zero failures, errors, or skips. Scheduling, availability, double-booking prevention, booking coordination, and APIs remain pending. [PostgreSQL reservation tests](src/test/java/com/patientportal/infrastructure/persistence/postgres/reservation/PostgresResourceReservationRepositoryTest.java)
 
 ## Resource reservation domain verified on 2026-12-09
 
@@ -18,10 +76,10 @@
 ## Mock triage orchestration verified on 2026-12-09
 
 - Added internal start and retry operations backed by a deterministic engine that returns 50 from a visit-type-only input. Existing Appointment guards require a validated, consenting consultation or follow-up at entry.
-- ROUTINE, SOON, and URGENT advance to `AWAITING_PROPOSAL`. EMERGENCY refers the appointment to clinical staff and retains its score in the completed assessment. Scheduling owns the future same-day slot check for URGENT scores of 61–80 and the clinical referral fallback.
+- ROUTINE, SOON, and URGENT advance to `AWAITING_PROPOSAL`. EMERGENCY refers the appointment to clinical staff and retains its score in the completed assessment. Scheduling owns the same-day slot check for URGENT scores of 61–80 and the clinical referral fallback.
 - Expected engine unavailability and invalid or missing scores move both aggregates to pending review with distinct audit reasons. Explicit retry keeps the assessment ID and appends audit entries. Unexpected errors propagate and writes to both aggregates share a transaction.
 - A repeated start preserves the first assessment. PostgreSQL tests verified that overlapping starts can both score but commit only one assessment, and that a database write failure rolls back both aggregates.
-- `mvn test` passed all 154 cases with zero failures, errors, or skips. The run included 27 new application cases, 5 new orchestration cases against disposable PostgreSQL 18.6, and the existing PostgreSQL and JWT suites. The workflow is internal. Patient submission invokes no engine, and trained ML, clinical handoff, and scheduling remain pending. [CURRENT_TASK.md](CURRENT_TASK.md)
+- `mvn test` passed all 154 cases with zero failures, errors, or skips. The run included 27 new application cases, 5 new orchestration cases against disposable PostgreSQL 18.6, and the existing PostgreSQL and JWT suites. That increment verified triage through the internal entry point. [PostgreSQL triage tests](src/test/java/com/patientportal/infrastructure/persistence/postgres/triage/PostgresAppointmentTriageServiceTest.java)
 
 ## Triage assessment PostgreSQL persistence verified on 2026-12-09
 
@@ -99,7 +157,7 @@ Compared [SPECIFICATION.md](SPECIFICATION.md), [AGENTS.md](AGENTS.md), and [CURR
 | Requirement | Implemented and remaining |
 | --- | --- |
 | Patient profile (PAT-01–03) | GET and PUT select the patient from the authenticated principal. The JWT suite verifies HTTP profile ownership using mocked repositories. PUT validates contact fields and preserves name and email. When address or emergency contact is omitted, the nested DTO has no required-object constraint and the controller can throw a server error. Staff-verified changes and profile persistence across restart remain unverified. |
-| Scheduling and attendance (SCH-01–06, LIFE-01–03, V5–V8) | The aggregate has guards for proposals, acceptance, reservation failure, confirmation, cancellation, rescheduling, completion, and no-show. A patient-overlap helper and a provisional 24-hour cutoff exist. The helper is unused by a booking flow. There is no availability/specialty check, matching reservation verification, cross-appointment locking, resource release, or atomic replacement booking. These operations have no patient or staff API. |
+| Scheduling and attendance (SCH-01–06, LIFE-01–03, V5–V8) | Appointment guards proposals, acceptance, reservation failure, confirmation, cancellation, rescheduling, completion, and no-show. A patient-overlap helper and a provisional 24-hour cutoff exist. Single-resource availability and read-only slot generation are verified. Specialty checks, matching reservation verification, cross-appointment locking, coordinated release, atomic replacement booking, and patient or staff APIs for these operations remain pending. |
 
 ### Pending
 

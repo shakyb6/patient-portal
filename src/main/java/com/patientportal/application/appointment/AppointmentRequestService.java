@@ -4,7 +4,9 @@ import com.patientportal.application.appointment.command.UpdateAppointmentDraftC
 import com.patientportal.application.appointment.exception.AppointmentAccessDeniedException;
 import com.patientportal.application.appointment.exception.AppointmentNotFoundException;
 import com.patientportal.application.identity.AuthenticatedUser;
+import com.patientportal.application.triage.AppointmentTriageService;
 import com.patientportal.domain.appointment.model.Appointment;
+import com.patientportal.domain.appointment.model.TriageConsent;
 import com.patientportal.domain.appointment.model.ValidationResult;
 import com.patientportal.domain.appointment.repository.AppointmentRepository;
 import com.patientportal.domain.appointment.service.AppointmentValidationService;
@@ -27,15 +29,21 @@ public class AppointmentRequestService {
     private final AppointmentRepository appointmentRepository;
     private final AppointmentValidationService validationService;
     private final UserAccountRepository accountRepository;
+    private final AutomaticAppointmentProposalService proposals;
+    private final AppointmentTriageService triage;
 
     public AppointmentRequestService(
             AppointmentRepository appointmentRepository,
             AppointmentValidationService validationService,
-            UserAccountRepository accountRepository
+            UserAccountRepository accountRepository,
+            AutomaticAppointmentProposalService proposals,
+            AppointmentTriageService triage
     ) {
         this.appointmentRepository = appointmentRepository;
         this.validationService = validationService;
         this.accountRepository = accountRepository;
+        this.proposals = proposals;
+        this.triage = triage;
     }
 
     @Transactional
@@ -163,6 +171,14 @@ public class AppointmentRequestService {
             appointment.markValidated(externalResult, currentTime);
             if (appointment.hasDeclinedMlTriage()) {
                 appointment.referToClinicalStaff(currentTime);
+            } else if (!appointment.getIntake().visitType().usesMlTriage()) {
+                proposals.submitIfReady(appointment, currentTime);
+            } else {
+                TriageConsent consent = appointment.getTriageConsent();
+                if (consent != null && consent.isComplete()) {
+                    triage.startForSubmission(appointment);
+                    return appointment;
+                }
             }
         } else {
             appointment.markInvalid(externalResult, currentTime);

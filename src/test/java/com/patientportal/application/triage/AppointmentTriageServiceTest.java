@@ -1,5 +1,6 @@
 package com.patientportal.application.triage;
 
+import com.patientportal.application.appointment.AutomaticAppointmentProposalService;
 import com.patientportal.application.appointment.exception.AppointmentNotFoundException;
 import com.patientportal.domain.appointment.exception.AppointmentStatusConflictException;
 import com.patientportal.domain.appointment.model.*;
@@ -33,7 +34,9 @@ class AppointmentTriageServiceTest {
     private final AppointmentRepository appointments = mock(AppointmentRepository.class);
     private final TriageAssessmentRepository assessments = mock(TriageAssessmentRepository.class);
     private final TriageEngine engine = mock(TriageEngine.class);
-    private final AppointmentTriageService service = new AppointmentTriageService(appointments, assessments, engine);
+    private final AutomaticAppointmentProposalService proposals = mock(AutomaticAppointmentProposalService.class);
+    private final AppointmentTriageService service =
+            new AppointmentTriageService(appointments, assessments, engine, proposals);
 
     @ParameterizedTest
     @CsvSource({

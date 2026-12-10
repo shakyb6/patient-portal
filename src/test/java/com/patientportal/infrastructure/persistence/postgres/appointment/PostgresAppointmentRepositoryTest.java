@@ -1,5 +1,10 @@
 package com.patientportal.infrastructure.persistence.postgres.appointment;
 
+import com.patientportal.application.appointment.AppointmentSchedulingService;
+import com.patientportal.application.appointment.AutomaticAppointmentProposalService;
+import com.patientportal.application.appointment.SlotGenerationService;
+import com.patientportal.domain.appointment.policy.VisitSchedulingPolicy;
+import com.patientportal.application.triage.AppointmentTriageService;
 import com.patientportal.application.appointment.AppointmentRequestService;
 import com.patientportal.application.appointment.command.UpdateAppointmentDraftCommand;
 import com.patientportal.application.appointment.exception.AppointmentAccessDeniedException;
@@ -20,6 +25,11 @@ import com.patientportal.infrastructure.persistence.postgres.appointment.adapter
 import com.patientportal.infrastructure.persistence.postgres.appointment.entity.AppointmentJpaEntity;
 import com.patientportal.infrastructure.persistence.postgres.appointment.mapper.AppointmentMapper;
 import com.patientportal.infrastructure.persistence.postgres.appointment.repository.AppointmentJpaRepository;
+import com.patientportal.infrastructure.persistence.postgres.triage.adapter.PostgresTriageAssessmentRepository;
+import com.patientportal.infrastructure.persistence.postgres.triage.entity.TriageAssessmentJpaEntity;
+import com.patientportal.infrastructure.persistence.postgres.triage.mapper.TriageAssessmentMapper;
+import com.patientportal.infrastructure.persistence.postgres.triage.repository.TriageAssessmentJpaRepository;
+import com.patientportal.infrastructure.triage.MockTriageEngine;
 import jakarta.persistence.EntityManagerFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -207,7 +217,7 @@ class PostgresAppointmentRepositoryTest {
 
         Appointment submitted = service.submitRequest(owner, appointmentId);
 
-        assertThat(submitted.getStatus()).isEqualTo(AppointmentStatus.VALIDATED);
+        assertThat(submitted.getStatus()).isEqualTo(AppointmentStatus.AWAITING_PROPOSAL);
         assertThat(submitted.getRequestReference()).startsWith("REQ-");
         assertThat(submitted.getValidationErrors()).isEmpty();
         assertRoundTrip(submitted);
@@ -219,10 +229,10 @@ class PostgresAppointmentRepositoryTest {
 
     @ParameterizedTest
     @CsvSource(nullValues = "UNANSWERED", value = {
-            "CONSULTATION, true, VALIDATED",
+            "CONSULTATION, true, AWAITING_PROPOSAL",
             "CONSULTATION, UNANSWERED, VALIDATED",
             "CONSULTATION, false, REFERRED_TO_CLINICAL_STAFF",
-            "FOLLOW_UP, true, VALIDATED",
+            "FOLLOW_UP, true, AWAITING_PROPOSAL",
             "FOLLOW_UP, UNANSWERED, VALIDATED",
             "FOLLOW_UP, false, REFERRED_TO_CLINICAL_STAFF"
     })
@@ -241,17 +251,8 @@ class PostgresAppointmentRepositoryTest {
         assertRoundTrip(submitted);
         LocalDateTime time = submitted.getUpdatedAt();
         assertThatThrownBy(() -> submitted.markReadyForProposal(time)).isInstanceOf(IllegalStateException.class);
-        if (Boolean.TRUE.equals(consent)) {
-            submitted.startTriage(time);
-            assertThat(submitted.getStatus()).isEqualTo(AppointmentStatus.UNDER_TRIAGE);
-            submitted.markTriagePending(time);
-            submitted.retryTriage(time);
-            submitted.referToClinicalStaff(time);
-            assertThat(submitted.getStatus()).isEqualTo(AppointmentStatus.REFERRED_TO_CLINICAL_STAFF);
-        } else {
-            assertThatThrownBy(() -> submitted.startTriage(time)).isInstanceOf(IllegalStateException.class);
-            assertThat(submitted.getStatus()).isEqualTo(expected);
-        }
+        assertThatThrownBy(() -> submitted.startTriage(time)).isInstanceOf(IllegalStateException.class);
+        assertThat(submitted.getStatus()).isEqualTo(expected);
     }
 
     @ParameterizedTest
@@ -381,7 +382,7 @@ class PostgresAppointmentRepositoryTest {
 
         Appointment corrected = service.submitRequest(owner, appointmentId);
 
-        assertThat(corrected.getStatus()).isEqualTo(AppointmentStatus.VALIDATED);
+        assertThat(corrected.getStatus()).isEqualTo(AppointmentStatus.AWAITING_PROPOSAL);
         assertThat(corrected.getRequestReference()).isEqualTo(requestReference);
         assertThat(corrected.getValidationErrors()).isEmpty();
         assertRoundTrip(corrected);
@@ -522,8 +523,10 @@ class PostgresAppointmentRepositoryTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableTransactionManagement
-    @EnableJpaRepositories(basePackageClasses = AppointmentJpaRepository.class)
-    @Import({AppointmentMapper.class, PostgresAppointmentRepository.class, AppointmentRequestService.class})
+    @EnableJpaRepositories(basePackageClasses = {AppointmentJpaRepository.class, TriageAssessmentJpaRepository.class})
+    @Import({AppointmentMapper.class, PostgresAppointmentRepository.class, AppointmentRequestService.class,
+            AppointmentSchedulingService.class, AutomaticAppointmentProposalService.class, AppointmentTriageService.class,
+            PostgresTriageAssessmentRepository.class, TriageAssessmentMapper.class, MockTriageEngine.class})
     static class Config {
         @Bean
         DataSource dataSource() {
@@ -542,7 +545,8 @@ class PostgresAppointmentRepositoryTest {
 
             var factory = new LocalContainerEntityManagerFactoryBean();
             factory.setDataSource(source);
-            factory.setPackagesToScan(AppointmentJpaEntity.class.getPackageName());
+            factory.setPackagesToScan(AppointmentJpaEntity.class.getPackageName(),
+                    TriageAssessmentJpaEntity.class.getPackageName());
             factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
             factory.setJpaPropertyMap(Map.of("hibernate.default_schema", schema, "hibernate.hbm2ddl.auto", "update",
                     "hibernate.hbm2ddl.halt_on_error", true));
@@ -565,9 +569,24 @@ class PostgresAppointmentRepositoryTest {
         }
 
         @Bean
+        SlotGenerationService slotGenerationService() {
+            return mock(SlotGenerationService.class);
+        }
+
+        @Bean
+        VisitSchedulingPolicy visitSchedulingPolicy() {
+            return new VisitSchedulingPolicy();
+        }
+
+        @Bean
+        ClinicSchedulingPolicy clinicSchedulingPolicy() {
+            return new ClinicSchedulingPolicy();
+        }
+
+        @Bean
         AppointmentValidationService appointmentValidationService(
-                AppointmentRepository repository, PatientRepository patientRepository) {
-            return new AppointmentValidationService(patientRepository, repository, new ClinicSchedulingPolicy());
+                AppointmentRepository repository, PatientRepository patientRepository, ClinicSchedulingPolicy clinicPolicy) {
+            return new AppointmentValidationService(patientRepository, repository, clinicPolicy);
         }
     }
 }

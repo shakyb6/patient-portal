@@ -1,5 +1,10 @@
 package com.patientportal.infrastructure.persistence.postgres.triage;
 
+import com.patientportal.application.appointment.AppointmentSchedulingService;
+import com.patientportal.application.appointment.AutomaticAppointmentProposalService;
+import com.patientportal.application.appointment.SlotGenerationService;
+import com.patientportal.domain.appointment.policy.ClinicSchedulingPolicy;
+import com.patientportal.domain.appointment.policy.VisitSchedulingPolicy;
 import com.patientportal.application.triage.AppointmentTriageService;
 import com.patientportal.domain.triage.model.TriageAssessment;
 import com.patientportal.domain.triage.model.TriageAssessmentStatus;
@@ -48,6 +53,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 @SpringJUnitConfig(PostgresTriageAssessmentRepositoryTest.Config.class)
 @EnabledIfEnvironmentVariable(named = "APPOINTMENT_TEST_JDBC_URL", matches = "jdbc:postgresql:.*")
@@ -175,8 +181,24 @@ class PostgresTriageAssessmentRepositoryTest {
     @EnableJpaRepositories(basePackageClasses = {TriageAssessmentJpaRepository.class, AppointmentJpaRepository.class})
     @Import({TriageAssessmentMapper.class, PostgresTriageAssessmentRepository.class,
             AppointmentMapper.class, PostgresAppointmentRepository.class,
-            AppointmentTriageService.class, MockTriageEngine.class})
+            AppointmentTriageService.class, MockTriageEngine.class,
+            AppointmentSchedulingService.class, AutomaticAppointmentProposalService.class})
     static class Config {
+        @Bean
+        SlotGenerationService slotGenerationService() {
+            return mock(SlotGenerationService.class);
+        }
+
+        @Bean
+        VisitSchedulingPolicy visitSchedulingPolicy() {
+            return new VisitSchedulingPolicy();
+        }
+
+        @Bean
+        ClinicSchedulingPolicy clinicSchedulingPolicy() {
+            return new ClinicSchedulingPolicy();
+        }
+
         @Bean
         DataSource dataSource() {
             DriverManagerDataSource source = new DriverManagerDataSource(System.getenv("APPOINTMENT_TEST_JDBC_URL"));

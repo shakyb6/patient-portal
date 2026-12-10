@@ -4,7 +4,7 @@ Version: 1.0 | Baseline: 2026-12-04
 
 ## 1. Purpose and scope
 
-Provide a secure portal for established clinic patients to manage appointment requests, view their information and receive updates. Office staff coordinate requests, proposals and bookings. Administrators manage authorized administrative settings. A trained supervised machine learning (ML) model provides an urgency score for eligible consultation and follow-up requests. Planned service bookings bypass ML. System scheduling applies across visit types.
+Provide a secure portal for established clinic patients to manage appointment requests, view their information and receive updates. The system sends appointment proposals directly to patients. Office staff monitor appointments and triage results and coordinate booking operations. Administrators manage authorized administrative settings. A trained supervised machine learning (ML) model provides an urgency score for eligible consultation and follow-up requests. Planned service bookings bypass ML. System scheduling applies across visit types.
 
 This is a living requirements baseline. MUST denotes a required behavior. Planned functionality is not a claim of implementation. AGENTS.md governs coding conventions; PROGRESS.md records verified progress; CURRENT_TASK.md defines the approved implementation increment. Resolve conflicting or ambiguous requirements with the project owner before changing code.
 
@@ -13,7 +13,7 @@ This is a living requirements baseline. MUST denotes a required behavior. Planne
 | Actor | Responsibilities |
 |---|---|
 | Patient | Access own profile, submit requests, respond to proposals, manage eligible appointments, view own records and notifications |
-| Office staff | Review requests, coordinate scheduling and resources, manage appointments, verify requested record changes |
+| Office staff | Monitor appointments and triage results within authorized duties, coordinate resources, manage appointments, verify requested record changes |
 | Administrator | Authorized administrative operations, including reminder settings |
 | Clinical staff | Receive clinical referrals through an approved handoff; separate portal login is not in initial scope |
 
@@ -41,12 +41,17 @@ Doctors, nurses, rooms and facilities are scheduling resources. Their existence 
 | Appointment | Request intake, validation state, proposal and booking lifecycle |
 | TriageAssessment | Urgency assessment, outcome and audit history |
 | ResourceReservation | Resource allocation, availability and reservation lifecycle |
+| Facility | Facility identity, name and active status |
+| Room | Room identity, name, active status and facility ID |
+| WorkingSchedule | Immutable weekly working periods for one typed resource reference |
 | InsurancePolicy | Patient insurance information and verified changes |
 | Bill | Read-only patient billing information |
 | LabReport | Read-only patient laboratory information |
 | Notification | Patient-facing updates and reminders |
 
-The last six aggregate implementations must be verified against source before claiming completion. Cross-aggregate operations are coordinated by application services; do not embed independent aggregate objects inside Appointment.
+Verify implementation status against source and tests. Application services coordinate cross-aggregate operations. Appointment references other aggregates by ID.
+
+`Facility`, `Room`, and `WorkingSchedule` are separate domain models under `com.patientportal.domain.resource`. They each have a domain repository interface in that package. A room references its facility by ID, and a working schedule references its resource by type and ID. Staff remains the source of clinician identity, type, and active status. ResourceReservation owns the allocation and release lifecycle using resource types and IDs.
 
 ## 5. Identity and access (AUTH)
 
@@ -124,7 +129,8 @@ stateDiagram-v2
     TRIAGE_PENDING --> UNDER_TRIAGE
     UNDER_TRIAGE --> REFERRED_TO_CLINICAL_STAFF
     UNDER_TRIAGE --> AWAITING_PROPOSAL
-    AWAITING_PROPOSAL --> AWAITING_PATIENT_RESPONSE
+    AWAITING_PROPOSAL --> REFERRED_TO_CLINICAL_STAFF: urgent search finds no same-day slot
+    AWAITING_PROPOSAL --> AWAITING_PATIENT_RESPONSE: system submits proposal to patient
     AWAITING_PATIENT_RESPONSE --> PROPOSAL_ACCEPTED
     AWAITING_PATIENT_RESPONSE --> PROPOSAL_REJECTED
     PROPOSAL_REJECTED --> AWAITING_PROPOSAL
@@ -136,13 +142,13 @@ stateDiagram-v2
     CONFIRMED --> NO_SHOW
 ```
 
-The diagram defines target routing. Direct transitions from VALIDATED to proposal or clinical referral require implementation. Eligible planned services proceed to system allocation without a separate clinical clearance step and skip UNDER_TRIAGE and TRIAGE_PENDING. Missing or declined consent blocks ML entry for symptom-based visits. The clinic must approve their non-ML path and how referred requests are resolved. Urgency bands are separate from appointment statuses. Preserve timestamps and reject illegal transitions. Terminal states are CANCELLED, RESCHEDULED, COMPLETED and NO_SHOW.
+The diagram defines target routing. Eligible planned services proceed to system allocation and skip UNDER_TRIAGE and TRIAGE_PENDING. AWAITING_PROPOSAL means the appointment is ready for system scheduling. When the system submits a proposal, the next action belongs to the patient. Missing or declined consent blocks ML entry for symptom-based visits. The clinic must approve their non-ML path and how referred requests are resolved. Urgency bands are separate from appointment statuses. Preserve timestamps and reject illegal transitions. Terminal states are CANCELLED, RESCHEDULED, COMPLETED and NO_SHOW.
 
 ## 8. ML triage and clinical escalation (TRI)
 
 - TRI-01: Only validated CONSULTATION and FOLLOW_UP requests with affirmative ML consent may enter ML triage. LAB, IMMUNIZATION, and PROCEDURE bypass ML and proceed to system allocation after applicable validation and eligibility checks, including when optional clinical data is present. Create a separate TriageAssessment linked by appointment ID for ML assessments. Keep its state, result, and audit metadata independent of Appointment.
 - TRI-02: Use a dedicated triage input DTO containing only necessary clinical information from the domain aggregate. Do not send names, email, phone, addresses, insurance, patient IDs or unrelated demographic attributes to the model. Free-text input must also be checked for identifying information. Use an approved provider and privacy controls before processing real patient data.
-- TRI-03: Use a trained supervised ML model based on labeled urgency outcomes. Large language models (LLMs) and generative AI are excluded from the triage workflow. The model returns exactly one output field, an integer urgency score from 0 through 100. The system derives the urgency band and applies its approved routing policy. The visit type comes from intake, and the scheduling system determines resources, duration, and slots. Keep raw scores out of patient responses. Retain only approved audit data.
+- TRI-03: Use a trained supervised ML model based on labeled urgency outcomes. Large language models (LLMs) and generative AI are excluded from the triage workflow. The model returns exactly one output field, an integer urgency score from 0 through 100. The system derives the urgency band and applies its approved routing policy. The visit type comes from intake, and the scheduling system determines resources, duration, and slots. Authorized office staff may monitor scores and bands in staff views. Keep both scores and bands out of patient-facing responses, screens, notifications, and messages. Retain only approved audit data.
 - TRI-04: Model failure or malformed output sends the request to pending review. Validate outputs and audit model/version, decision and timestamps. Use a mock scoring engine before integrating the trained supervised model.
 - TRI-05: Preserve clinical escalation and referral for symptom-based requests independently of ML consent, availability, and score. Requests escalated under the approved clinical workflow must not proceed to routine scheduling. Emergency guidance must tell patients not to wait for portal scheduling and to seek emergency assistance. Clinical review and validation are mandatory before real deployment. A separate clinical safety screening component is outside the current scope.
 - TRI-06: The model's role is limited to urgency scoring. Diagnosis, prescribing, booking confirmation, and clinical judgment remain outside its responsibilities. Clinical referral represents a handoff for further review.
@@ -162,12 +168,19 @@ Acceptance: planned service bookings never invoke the model; invalid or non-cons
 
 - SCH-01: For every visit type, the scheduling system determines required resources, selects eligible resource instances, determines slot duration, and allocates slots from clinic rules, visit requirements, availability, and patient preferences. Check applicable eligibility for planned services before allocation. Apply approved triage priority where available. A planned service booking needs no urgency score to schedule. Patient preferences are not guaranteed bookings.
 - SCH-02: ResourceReservation owns allocation lifecycle. Verify doctor/nurse/room/facility availability as required, for the entire slot. Prevent overlapping resource reservations and patient bookings even under concurrent requests.
-- SCH-03: Office staff can review eligible requests and propose a suitable future slot from the system-validated options. AppointmentProposal remains an owned value object. A proposal is not a confirmed booking.
+- SCH-03: For an eligible request, the system selects a suitable future slot and submits the proposal directly to the patient without a staff approval step. Persist the selected `AppointmentProposal` as an owned value object and advance to `AWAITING_PATIENT_RESPONSE`. Office staff can monitor request and proposal status. Booking confirmation follows SCH-05.
 - SCH-04: Patient can accept or reject a proposal and request another slot. Reject expired/past proposals. Proposal expiry and temporary hold policy require clarification.
 - SCH-05: Confirmation requires accepted proposal and successful matching reservation. Assign unique appointment number, reservation ID and confirmation timestamp. On reservation failure return to awaiting proposal. Coordinate writes atomically where possible.
 - SCH-06: Patient can view own upcoming and historical appointments, request status and confirmed details.
 
-Acceptance: system rules determine the resources, duration, and slot for every visit type; a bypass request can schedule without a model result; incompatible or unavailable resources are rejected; adjacent non-overlapping slots are allowed; concurrent conflicting bookings cannot both succeed; acceptance alone does not confirm; a confirmed appointment has a matching reservation and unique number.
+Acceptance: system rules determine the resources, duration, and slot for every visit type; a bypass request can schedule without a model result; incompatible or unavailable resources are rejected; eligible generated proposals reach the patient automatically; patient-facing surfaces omit triage scores and bands; adjacent non-overlapping slots are allowed; concurrent conflicting bookings cannot both succeed; acceptance alone does not confirm; a confirmed appointment has a matching reservation and unique number.
+
+### Resource catalog and working schedules
+
+- Facilities and rooms each have a stable ID, a nonblank name, and an active status. A room belongs to one facility. Deactivation preserves the original identity and facility link.
+- Doctor and nurse schedules use the existing staff ID and derive the resource type from `StaffType`. Office staff and administrators are ineligible for clinical working schedules. Facility and room schedules use their respective catalog IDs. `ResourceReference` pairs the existing `ResourceType` with the ID so equal IDs from different resource types remain distinct.
+- One working schedule is identified by each typed resource reference. It holds immutable weekly periods with a day of the week and local start and end times. Each period must end after it starts on the same day. Split shifts and adjacent periods are allowed. Same-day overlaps and duplicates are rejected. A configured empty schedule represents no working periods and is distinct from a missing schedule.
+- The catalog and working schedule repositories have PostgreSQL adapters. Scheduling checks full-slot coverage and active reservations. Doctors, nurses, and rooms are exclusive. Facilities are shared and still require schedule coverage. Resource management APIs and booking coordination remain pending. [PROGRESS.md](PROGRESS.md)
 
 ## 10. Cancellation, rescheduling and attendance (LIFE)
 
@@ -195,7 +208,7 @@ Acceptance: relevant workflow events create appropriate notifications; reminders
 
 ## 13. API and frontend requirements
 
-Backend first; React later. Use request/response DTOs, input validation, consistent error responses and authenticated principal for identity. Do not serialize persistence entities directly. Map validation, access, not-found and concurrency errors appropriately; define exact API contracts in CURRENT_TASK.md before implementation. The patient appointment API supports creating, reading, editing, submitting, and reopening an owned request under `/api/patient/appointments`. Submission returns the saved `VALIDATED` or `INVALID` state and its field errors. React must send the access token in the `Authorization: Bearer` header, discard it on logout, and return to sign-in when it expires. Configure CORS for the approved deployment topology. Do not weaken security to simplify frontend integration.
+Backend first; React later. Use request/response DTOs, input validation, consistent error responses and authenticated principal for identity. Do not serialize persistence entities directly. Map validation, access, not-found and concurrency errors appropriately; define exact API contracts in CURRENT_TASK.md before implementation. The patient appointment API supports creating, reading, editing, submitting, and reopening an owned request under `/api/patient/appointments`. Submission returns the saved appointment state and applicable field errors. Patient appointment responses expose the appointment status and any proposal awaiting the patient's response. Triage scores and bands are restricted to authorized staff views. React must send the access token in the `Authorization: Bearer` header, discard it on logout, and return to sign-in when it expires. Configure CORS for the approved deployment topology. Do not weaken security to simplify frontend integration.
 
 ## 14. Quality, privacy and testing
 
@@ -213,7 +226,7 @@ Backend first; React later. Use request/response DTOs, input validation, consist
 
 ## 15. Implementation baseline and sequence
 
-Status is based on prior project discussions and the user's Codex report, not independent inspection of the current repository. Verify against source and tests before updating PROGRESS.md.
+See PROGRESS.md for verification details and test results.
 
 | Area | Reported status |
 |---|---|
@@ -222,19 +235,22 @@ Status is based on prior project discussions and the user's Codex report, not in
 | Patient profile read/contact update | Implemented and manually tested |
 | Patient, Staff, UserAccount PostgreSQL adapters | Implementation previously guided; verify local completion/tests |
 | Appointment domain, value objects, validator, scheduling policy | Implemented |
-| Appointment request application service | Implemented and verified. Valid submissions reach VALIDATED, invalid submissions persist field errors, and corrected requests retain their reference. |
-| Appointment PostgreSQL persistence | Codex reports completed; five disposable PostgreSQL integration tests passed |
-| Patient appointment request API | Implemented and verified with 12 HTTP acceptance cases against disposable PostgreSQL. |
-| Visit-type routing, consent, eligibility, and system scheduling | Revised requirements pending implementation. The current validator applies clinical context and ML consent to all visit types, and the current lifecycle requires UNDER_TRIAGE before it can advance to proposal or clinical referral. |
-| Appointment history, triage, reservations, staff workflow | Planned or incomplete |
+| Appointment request application service | Implemented and verified. Validation saves field errors for invalid requests and keeps the original reference on correction. Valid requests follow visit-type routing. |
+| Appointment PostgreSQL persistence | Implemented and verified, including proposal round trips. |
+| Patient appointment request API | Implemented and verified for owned requests. The existing responses can expose the active proposal. |
+| Visit-type routing, consent, and system scheduling | Conditional validation, planned-service bypass, visit-type resource and duration rules, slot generation, and urgency routing are implemented. Detailed service eligibility remains pending. |
+| Resource catalog and working schedules | Implemented under `domain.resource`, with PostgreSQL adapters and availability checks. |
+| Automatic proposal submission | Implemented. Eligible requests with a suitable slot advance to `AWAITING_PATIENT_RESPONSE` and the owner can read the proposal. |
+| Triage and resource reservations | Mock triage and PostgreSQL persistence are implemented. Trained ML, clinical handoff, and booking coordination remain pending. |
+| Appointment history and staff monitoring | Planned |
 | Insurance, billing, lab reports, notifications, React | Planned |
 
 Recommended next increments:
 
-1. Refactor Appointment for visit-type routing and conditional validation first. Preserve patient API compatibility and guard the ML, bypass, and referral transitions.
-2. Approve the consent, planned-service eligibility, clinical escalation, audit, and data migration decisions. Add triage orchestration and persistence around the existing TriageAssessment aggregate and use a mock scoring engine.
+1. Define planned-service eligibility, clinical escalation, audit, and data migration decisions that remain open.
+2. Implement patient acceptance and confirmation, reservation coordination, cancellation and rescheduling, appointment history, and office staff monitoring.
 3. Integrate the trained supervised scoring model after clinical validation, privacy review, and approval.
-4. Implement system scheduling rules, resource availability and reservations, staff proposals, acceptance and confirmation, cancellation and rescheduling, history, notifications, insurance, billing, lab reports, and the frontend.
+4. Implement notifications, insurance, billing, lab reports, and the frontend.
 
 This sequence is adjustable with owner approval.
 
@@ -251,4 +267,4 @@ Public self-registration, online payments, medication refills, chat/messaging, e
 5. Run relevant tests and report changes, assumptions, failures and limitations.
 6. Update PROGRESS.md only with verified results; review and commit changes.
 
-Open decisions must not be silently invented: original business requirements reconciliation, profile approval scope, clinic calendar/time zone and cutoff policy, the path for declined or unanswered ML consent, planned-service eligibility rules, clinical escalation and referral workflow, routing and referral audit requirements, proposal expiration/holds, resource catalog and concurrency mechanism, supervised model training and clinical validation, insurance/record schemas, notification defaults and production privacy/security requirements.
+Open decisions must not be silently invented: original business requirements reconciliation, profile approval scope, clinic calendar/time zone and cutoff policy, the path for declined or unanswered ML consent, planned-service eligibility rules, clinical escalation and referral workflow, routing and referral audit requirements, proposal expiration/holds, resource catalog persistence, schedule exceptions and location-specific staff hours, booking concurrency mechanism, supervised model training and clinical validation, insurance/record schemas, notification defaults and production privacy/security requirements.

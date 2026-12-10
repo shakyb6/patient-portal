@@ -2,6 +2,7 @@ package com.patientportal;
 
 import com.patientportal.infrastructure.initialization.DemoAccountInitializer;
 import com.patientportal.infrastructure.initialization.DemoPatientInitializer;
+import com.patientportal.infrastructure.initialization.DemoResourceInitializer;
 import com.patientportal.infrastructure.initialization.DemoStaffInitializer;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
@@ -15,12 +16,13 @@ class DemoProfileInitializationTest {
     private final MockEnvironment environment = new MockEnvironment();
     private final DemoPatientInitializer patients = mock(DemoPatientInitializer.class);
     private final DemoStaffInitializer staff = mock(DemoStaffInitializer.class);
+    private final DemoResourceInitializer resources = mock(DemoResourceInitializer.class);
     private final DemoAccountInitializer accounts = mock(DemoAccountInitializer.class);
 
     @Test
     void noActiveProfileDoesNotSeedDemoData() throws Exception {
         runInitializer();
-        verifyNoInteractions(patients, staff, accounts);
+        verifyNoInteractions(patients, staff, resources, accounts);
     }
 
     @Test
@@ -28,7 +30,7 @@ class DemoProfileInitializationTest {
         environment.setActiveProfiles("prod");
 
         runInitializer();
-        verifyNoInteractions(patients, staff, accounts);
+        verifyNoInteractions(patients, staff, resources, accounts);
     }
 
     @Test
@@ -36,7 +38,7 @@ class DemoProfileInitializationTest {
         environment.setDefaultProfiles("dev");
 
         runInitializer();
-        verifyNoInteractions(patients, staff, accounts);
+        verifyNoInteractions(patients, staff, resources, accounts);
     }
 
     @Test
@@ -46,10 +48,11 @@ class DemoProfileInitializationTest {
         runInitializer();
         verify(patients).initialize();
         verify(staff).initialize();
+        verify(resources).initialize();
         verify(accounts).initialize();
     }
 
     private void runInitializer() throws Exception {
-        application.initializeAccounts(environment, patients, staff, accounts).run();
+        application.initializeAccounts(environment, patients, staff, resources, accounts).run();
     }
 }

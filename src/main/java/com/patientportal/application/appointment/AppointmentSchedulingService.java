@@ -1,0 +1,103 @@
+package com.patientportal.application.appointment;
+
+import com.patientportal.application.appointment.exception.AppointmentNotFoundException;
+import com.patientportal.domain.appointment.exception.AppointmentStatusConflictException;
+import com.patientportal.domain.appointment.model.Appointment;
+import com.patientportal.domain.appointment.model.AppointmentProposal;
+import com.patientportal.domain.appointment.model.AppointmentStatus;
+import com.patientportal.domain.appointment.model.VisitType;
+import com.patientportal.domain.appointment.repository.AppointmentRepository;
+import com.patientportal.domain.triage.model.TriageAssessmentStatus;
+import com.patientportal.domain.triage.model.UrgencyBand;
+import com.patientportal.domain.triage.repository.TriageAssessmentRepository;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+
+@Service
+public class AppointmentSchedulingService {
+    private final AppointmentRepository appointments;
+    private final TriageAssessmentRepository assessments;
+    private final SlotGenerationService slots;
+
+    public AppointmentSchedulingService(
+            AppointmentRepository appointments, TriageAssessmentRepository assessments, SlotGenerationService slots
+    ) {
+        this.appointments = appointments;
+        this.assessments = assessments;
+        this.slots = slots;
+    }
+
+    @Transactional
+    public List<AppointmentProposal> findCandidates(
+            String appointmentId, LocalDateTime now, LocalDate from, LocalDate through, int maxResults
+    ) {
+        if (appointmentId == null || appointmentId.isBlank() || now == null || from == null || through == null) {
+            throw new IllegalArgumentException("Appointment ID, current time, and search dates are required");
+        }
+        if (through.isBefore(from) || maxResults <= 0) {
+            throw new IllegalArgumentException("Search dates must be in order and result limit must be positive");
+        }
+
+        Appointment appointment = appointments.findById(appointmentId)
+                .orElseThrow(() -> new AppointmentNotFoundException("Appointment not found"));
+        AppointmentStatus previousStatus = appointment.getStatus();
+        List<AppointmentProposal> candidates = findCandidates(appointment, now, from, through, maxResults);
+        if (previousStatus != AppointmentStatus.REFERRED_TO_CLINICAL_STAFF
+                && appointment.getStatus() == AppointmentStatus.REFERRED_TO_CLINICAL_STAFF) {
+            appointments.save(appointment);
+        }
+        return candidates;
+    }
+
+    List<AppointmentProposal> findCandidates(
+            Appointment appointment, LocalDateTime now, LocalDate from, LocalDate through, int maxResults
+    ) {
+        String appointmentId = appointment.getAppointmentId();
+        AppointmentStatus status = appointment.getStatus();
+        if (status == AppointmentStatus.REFERRED_TO_CLINICAL_STAFF) {
+            return List.of();
+        }
+        VisitType visitType = appointment.getIntake() == null ? null : appointment.getIntake().visitType();
+        if (visitType == null || (status != AppointmentStatus.AWAITING_PROPOSAL
+                && (status != AppointmentStatus.VALIDATED || visitType.usesMlTriage()))) {
+            throw new AppointmentStatusConflictException("Appointment is not ready for scheduling");
+        }
+        if (!visitType.usesMlTriage()) {
+            return slots.generate(visitType, appointment.getPreferences(), now, from, through, maxResults);
+        }
+        if (appointment.getTriageConsent() == null || !appointment.getTriageConsent().isComplete()) {
+            throw new AppointmentStatusConflictException("Scheduling a triaged visit requires affirmative consent");
+        }
+
+        return switch (completedUrgency(appointmentId)) {
+            case ROUTINE -> slots.generate(visitType, appointment.getPreferences(), now, from, through, maxResults);
+            case SOON -> slots.generateEarliest(visitType, appointment.getPreferences(), now, from, through, maxResults);
+            case URGENT -> sameDayOrRefer(appointment, visitType, now, maxResults);
+            case EMERGENCY -> List.of();
+        };
+    }
+
+    private UrgencyBand completedUrgency(String appointmentId) {
+        var history = assessments.findByAppointmentId(appointmentId);
+        if (history.size() != 1 || history.getFirst().getStatus() != TriageAssessmentStatus.COMPLETED) {
+            throw new AppointmentStatusConflictException("Scheduling requires exactly one completed triage assessment");
+        }
+        return history.getFirst().getResult().orElseThrow().urgencyBand();
+    }
+
+    private List<AppointmentProposal> sameDayOrRefer(
+            Appointment appointment, VisitType visitType, LocalDateTime now, int maxResults
+    ) {
+        LocalDate today = now.toLocalDate();
+        List<AppointmentProposal> candidates =
+                slots.generate(visitType, appointment.getPreferences(), now, today, today, maxResults);
+        if (candidates.isEmpty()) {
+            appointment.referWhenUrgentSlotUnavailable(now);
+        }
+        return candidates;
+    }
+}

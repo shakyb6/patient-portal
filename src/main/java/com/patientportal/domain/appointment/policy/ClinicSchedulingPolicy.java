@@ -35,6 +35,14 @@ public class ClinicSchedulingPolicy {
         return MAX_BOOKING_DAYS;
     }
 
+    public LocalTime getOpeningTime() {
+        return OPENING_TIME;
+    }
+
+    public LocalTime getClosingTime() {
+        return CLOSING_TIME;
+    }
+
     public Duration getCancellationCutoff() {
         return CANCELLATION_CUTOFF;
     }

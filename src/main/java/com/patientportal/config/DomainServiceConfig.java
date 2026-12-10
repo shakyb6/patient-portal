@@ -1,9 +1,16 @@
 package com.patientportal.config;
 
 import com.patientportal.domain.appointment.policy.ClinicSchedulingPolicy;
+import com.patientportal.domain.appointment.policy.VisitSchedulingPolicy;
 import com.patientportal.domain.appointment.repository.AppointmentRepository;
 import com.patientportal.domain.appointment.service.AppointmentValidationService;
 import com.patientportal.domain.patient.repository.PatientRepository;
+import com.patientportal.domain.reservation.repository.ResourceReservationRepository;
+import com.patientportal.domain.resource.repository.FacilityRepository;
+import com.patientportal.domain.resource.repository.RoomRepository;
+import com.patientportal.domain.resource.repository.WorkingScheduleRepository;
+import com.patientportal.domain.resource.service.ResourceAvailabilityService;
+import com.patientportal.domain.staff.repository.StaffRepository;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -14,6 +21,20 @@ public class DomainServiceConfig {
     @Bean
     public ClinicSchedulingPolicy clinicSchedulingPolicy() {
         return new ClinicSchedulingPolicy();
+    }
+
+    @Bean
+    public VisitSchedulingPolicy visitSchedulingPolicy() {
+        return new VisitSchedulingPolicy();
+    }
+
+    @Bean
+    public ResourceAvailabilityService resourceAvailabilityService(
+            StaffRepository staff, FacilityRepository facilities, RoomRepository rooms,
+            WorkingScheduleRepository schedules, ResourceReservationRepository reservations,
+            ClinicSchedulingPolicy clinicPolicy
+    ) {
+        return new ResourceAvailabilityService(staff, facilities, rooms, schedules, reservations, clinicPolicy);
     }
 
     @Bean

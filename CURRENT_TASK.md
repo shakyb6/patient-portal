@@ -1,26 +1,25 @@
-# Persist ResourceReservation in PostgreSQL
+# Connect Patient Submission to Automatic Triage and Proposals
 
-**Status** — Implemented and verified on 2026-12-09. All 30 focused tests and all 184 Maven tests passed with zero failures, errors, or skips.
+**Status** — Implemented and verified on 2026-12-10. All 109 focused tests and all 346 Maven tests passed with zero failures, errors, or skips.
 
-## Objective
+## Verified gap
 
-Persist the existing immutable `ResourceReservation` through its domain repository contract. The model already owns the reserve and release rules and links to Appointment by ID. The previous increment passed 23 reservation domain cases and all 177 Maven tests, including the existing PostgreSQL integration suites. [SPECIFICATION.md](SPECIFICATION.md) · [PROGRESS.md](PROGRESS.md)
+Before this increment, an eligible consultation or follow-up stopped at `VALIDATED` until triage was started internally. The authenticated submit path now starts triage automatically for these requests and returns the final saved status. [AppointmentRequestService.java](src/main/java/com/patientportal/application/appointment/AppointmentRequestService.java) · [AppointmentTriageService.java](src/main/java/com/patientportal/application/triage/AppointmentTriageService.java)
 
 ## Implementation
 
-1. **Restore domain state.** Add a framework-independent restoration factory that shares validation with the existing aggregate operations. Restore IDs, `TimeSlot`, the immutable `Map<ResourceType, String>`, and the reservation and optional release timestamps directly. Derive `RESERVED` or `RELEASED` from the release timestamp as the aggregate does today. Validate historical timestamps against each other and the stored slot.
-2. **Map the aggregate relationally.** Add a separate JPA entity, Spring Data repository, mapper, and adapter under `infrastructure.persistence.postgres.reservation`, using the existing `entity`, `repository`, `mapper`, and `adapter` layout. Store reservation and appointment IDs on the reservation row and allocations in an `@ElementCollection` table keyed by reservation ID and resource type. Map `ResourceType` as a string and store the concrete resource ID as the map value. Use the existing embedded timestamp pattern with microseconds and a nanosecond remainder for slot start, slot end, reservation time, and optional release time. Use the release timestamp as the stored lifecycle state.
-3. **Implement `save` and `findById`.** Map to the domain inside a read transaction so the resource collection is available. On insert, persist the complete snapshot. On update, keep the appointment ID, slot, resource assignments, and reservation timestamp fixed. Allow a release to be recorded once. An identical save is harmless, and an older reserved snapshot or a different release timestamp must be rejected once a release is stored.
-4. **Protect updates with optimistic locking.** Use JPA `@Version` on the reservation row and follow the existing load, change, and save pattern within one transaction. Verify that two overlapping release transactions cannot overwrite each other. Keep the version in infrastructure.
-
-## Scope
-
-Use the existing domain repository methods. Scheduling, slot selection, availability and cross-booking checks, proposal matching, booking or cancellation coordination, and APIs are deferred. Verification used synthetic data and disposable PostgreSQL 18.6.
+1. **Connect the existing services after validation.** Keep the existing patient identity, active-account, ownership, and validation checks before any triage or scheduling work. After successful validation, call triage for `CONSULTATION` and `FOLLOW_UP` only with affirmative ML consent and confirmed information. Unanswered consent leaves the request `VALIDATED`. Declined consent keeps the existing clinical referral. Invalid requests continue to persist field errors. `LAB`, `IMMUNIZATION`, and `PROCEDURE` keep their direct proposal path and bypass assessments and scoring.
+2. **Share the same appointment and transaction.** Reuse the triage service's start logic and domain guards with the freshly validated appointment already loaded by submission. Keep the existing ID-based start and retry entry points. Let triage persist the assessment and final appointment state in the existing transaction so the submit response reflects the result of scheduling or referral. Preserve duplicate prevention and optimistic locking. Unexpected failures roll back the submission and its downstream writes.
+3. **Keep existing outcomes and privacy.** Reuse the current mock engine, visit-type-only input, scheduling policy, and automatic proposal service. Expected engine failure or invalid output persists the pending-review state and audit reason. ROUTINE and SOON retain their ranking rules and stay `AWAITING_PROPOSAL` when no option is available. URGENT remains same-day only and is referred when the search succeeds with no suitable slot. EMERGENCY is referred directly. A suitable candidate is saved as `AWAITING_PATIENT_RESPONSE`. The existing patient response exposes the proposal to its owner and omits the triage score, band, and audit history. [SPECIFICATION.md](SPECIFICATION.md#8-ml-triage-and-clinical-escalation-tri)
 
 ## Acceptance criteria
 
-- [x] Both `RESERVED` and `RELEASED` round trip through PostgreSQL, preserving both IDs, the complete slot, single and multiple resource assignments, and the presence or absence of the release timestamp. Unknown IDs return an empty result.
-- [x] Slot start and end, reservation time, and release time round trip at exact nanosecond precision. A historical reservation restores successfully, and the restoration factory rejects a persisted release timestamp before the reservation timestamp.
-- [x] Loading, releasing, saving, and reloading the same reservation preserves its original booking fields and resource mappings. Repeated identical saves leave the stored result intact. Changes to immutable fields, stale reserved snapshots, and attempts to replace the release timestamp are rejected.
-- [x] In two overlapping PostgreSQL transactions that load the same reserved row and attempt different releases, one commits and the other fails with an optimistic-lock conflict. Reloading returns the winning release with the original resource assignments.
-- [x] The focused reservation tests and the full Maven suite passed with `APPOINTMENT_TEST_JDBC_URL` set to disposable PostgreSQL. [PROGRESS.md](PROGRESS.md)
+- [x] Through the authenticated patient submit route, a valid consenting consultation and follow-up each create one completed assessment. When a suitable slot exists, the submit response and subsequent owned GET show the saved proposal and `AWAITING_PATIENT_RESPONSE`.
+- [x] Invalid input, unanswered consent, and declined consent preserve their respective outcomes without creating assessments. Planned services bypass assessment lookup and scoring. Unauthorized submissions trigger no triage or scheduling work.
+- [x] Tests cover expected engine failure, invalid score, ordinary no-slot results, urgent same-day availability and referral, and emergency referral. Pending and referred responses omit the proposal and preserve the assessment and audit rules.
+- [x] Repeated or competing submissions preserve one assessment and proposal. A failed PostgreSQL write rolls back the submission, assessment, and proposal together.
+- [x] Patient responses exclude triage scores, bands, and audit history and require ownership. All 109 focused cases and all 346 Maven tests passed with disposable PostgreSQL 18.6. [PROGRESS.md](PROGRESS.md)
+
+## Scope
+
+Trained ML integration, booking, reservation writes, notifications, staff monitoring, background jobs, and production clinical policy remain outside this increment. Verification used synthetic data.

@@ -2,6 +2,7 @@ package com.patientportal;
 
 import com.patientportal.infrastructure.initialization.DemoAccountInitializer;
 import com.patientportal.infrastructure.initialization.DemoPatientInitializer;
+import com.patientportal.infrastructure.initialization.DemoResourceInitializer;
 import com.patientportal.infrastructure.initialization.DemoStaffInitializer;
 
 import org.springframework.boot.CommandLineRunner;
@@ -30,6 +31,7 @@ public class PatientPortalApplication {
             Environment environment,
             DemoPatientInitializer patientInitializer,
             DemoStaffInitializer staffInitializer,
+            DemoResourceInitializer resourceInitializer,
             DemoAccountInitializer accountInitializer
     ) {
         return args -> {
@@ -42,6 +44,8 @@ public class PatientPortalApplication {
             patientInitializer.initialize();
 
             staffInitializer.initialize();
+
+            resourceInitializer.initialize();
 
             accountInitializer.initialize();
 

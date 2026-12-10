@@ -1,5 +1,6 @@
 package com.patientportal.infrastructure.persistence.postgres.triage;
 
+import com.patientportal.application.appointment.SlotGenerationService;
 import com.patientportal.application.triage.AppointmentTriageService;
 import com.patientportal.application.triage.TriageEngine;
 import com.patientportal.application.triage.TriageEngineUnavailableException;
@@ -9,10 +10,12 @@ import com.patientportal.domain.triage.model.*;
 import com.patientportal.domain.triage.repository.TriageAssessmentRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -42,11 +45,18 @@ class PostgresAppointmentTriageServiceTest {
     @Autowired
     private TriageAssessmentRepository assessments;
     @Autowired
+    private SlotGenerationService slots;
+    @Autowired
     private PlatformTransactionManager transactionManager;
     @PersistenceContext
     private EntityManager entityManager;
     @MockitoSpyBean
     private TriageEngine engine;
+
+    @BeforeEach
+    void resetSlotGenerator() {
+        reset(slots);
+    }
 
     @ParameterizedTest
     @EnumSource(value = VisitType.class, names = {"CONSULTATION", "FOLLOW_UP"})
@@ -106,12 +116,86 @@ class PostgresAppointmentTriageServiceTest {
 
         assertThatThrownBy(() -> service.start(id)).isInstanceOf(OptimisticLockingFailureException.class);
 
-        assertThat(reload(id).getStatus()).isEqualTo(AppointmentStatus.AWAITING_PROPOSAL);
+        assertThat(reload(id).getStatus()).isEqualTo(AppointmentStatus.REFERRED_TO_CLINICAL_STAFF);
         TriageAssessment winner = onlyAssessment(id);
         assertThat(winner.getResult()).contains(new TriageResult(new UrgencyScore(61)));
         assertThat(winner.getAuditHistory()).extracting(TriageAuditEntry::event)
                 .containsExactly(TriageAuditEvent.STARTED, TriageAuditEvent.COMPLETED);
         verify(engine, times(2)).score(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void automaticallySubmitsTheTopCandidateOnCompletionAndRetry(boolean retry) throws TriageEngineUnavailableException {
+        VisitType type = retry ? VisitType.FOLLOW_UP : VisitType.CONSULTATION;
+        Appointment original = validated(type);
+        String id = original.getAppointmentId();
+        AppointmentProposal winner = proposal(original, "preferred-doctor");
+        AppointmentProposal alternative = proposal(original, "other-doctor");
+        when(slots.generateEarliest(eq(type), any(), any(), any(), any(), eq(1)))
+                .thenReturn(List.of(winner, alternative));
+        if (retry) {
+            doThrow(new TriageEngineUnavailableException("Synthetic outage")).doReturn(50).when(engine).score(any());
+        }
+
+        service.start(id);
+        if (retry) {
+            assertThat(reload(id).getStatus()).isEqualTo(AppointmentStatus.TRIAGE_PENDING);
+            assertThat(reload(id).getProposal()).isNull();
+            verifyNoInteractions(slots);
+            service.retry(id);
+        }
+
+        Appointment saved = reload(id);
+        assertThat(saved.getStatus()).isEqualTo(AppointmentStatus.AWAITING_PATIENT_RESPONSE);
+        assertThat(saved.getProposal()).isEqualTo(winner);
+        assertThat(saved.getResourceRequirements()).isNull();
+        assertThat(saved.getReservationId()).isNull();
+        assertThat(onlyAssessment(id).getResult()).contains(new TriageResult(new UrgencyScore(50)));
+
+        service.start(id);
+        assertThat(reload(id).snapshot()).isEqualTo(saved.snapshot());
+        verify(slots).generateEarliest(eq(type), any(), any(), any(), any(), eq(1));
+    }
+
+    @Test
+    void competingProposalWritesPreserveTheWinningProposal() {
+        Appointment original = validated(VisitType.CONSULTATION);
+        String id = original.getAppointmentId();
+        AppointmentProposal winner = proposal(original, "winning-doctor");
+        AppointmentProposal loser = proposal(original, "stale-doctor");
+        TransactionTemplate overlapping = new TransactionTemplate(transactionManager);
+        overlapping.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        when(slots.generateEarliest(eq(VisitType.CONSULTATION), any(), any(), any(), any(), eq(1))).thenAnswer(invocation -> {
+            overlapping.executeWithoutResult(ignored -> service.start(id));
+            return List.of(loser);
+        }).thenReturn(List.of(winner));
+
+        assertThatThrownBy(() -> service.start(id)).isInstanceOf(OptimisticLockingFailureException.class);
+
+        assertThat(reload(id).getProposal()).isEqualTo(winner);
+        assertThat(reload(id).getStatus()).isEqualTo(AppointmentStatus.AWAITING_PATIENT_RESPONSE);
+        assertThat(onlyAssessment(id).getResult()).contains(new TriageResult(new UrgencyScore(50)));
+    }
+
+    @Test
+    void failedAutomaticProposalWriteRollsBackTheAppointmentAndAssessment() {
+        Appointment original = validated(VisitType.CONSULTATION);
+        String id = original.getAppointmentId();
+        when(slots.generateEarliest(eq(VisitType.CONSULTATION), any(), any(), any(), any(), eq(1)))
+                .thenReturn(List.of(proposal(original, "doctor-1")));
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+
+        assertThatThrownBy(() -> transaction.executeWithoutResult(ignored -> {
+            entityManager.createNativeQuery("""
+                    alter table {h-schema}appointments add constraint test_reject_automatic_proposal
+                    check (status <> 'AWAITING_PATIENT_RESPONSE') not valid
+                    """).executeUpdate();
+            service.start(id);
+        })).isInstanceOf(DataIntegrityViolationException.class).hasStackTraceContaining("test_reject_automatic_proposal");
+
+        assertThat(reload(id).snapshot()).isEqualTo(original.snapshot());
+        assertThat(assessments.findByAppointmentId(id)).isEmpty();
     }
 
     @Test
@@ -149,6 +233,12 @@ class PostgresAppointmentTriageServiceTest {
 
     private Appointment reload(String appointmentId) {
         return appointments.findById(appointmentId).orElseThrow();
+    }
+
+    private static AppointmentProposal proposal(Appointment appointment, String doctorId) {
+        LocalDateTime start = appointment.getUpdatedAt().plusDays(1);
+        int duration = appointment.getIntake().visitType() == VisitType.CONSULTATION ? 30 : 15;
+        return new AppointmentProposal(new TimeSlot(start, start.plusMinutes(duration)), doctorId, null, "room", "facility");
     }
 
     private TriageAssessment onlyAssessment(String appointmentId) {

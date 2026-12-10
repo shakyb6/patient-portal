@@ -411,6 +411,16 @@ public class Appointment {
         if (status != AppointmentStatus.VALIDATED || !hasDeclinedMlTriage()) {
             ensureStatus(AppointmentStatus.UNDER_TRIAGE);
         }
+        markReferred(currentTime);
+    }
+
+    public void referWhenUrgentSlotUnavailable(LocalDateTime currentTime) {
+        ensureStatus(AppointmentStatus.AWAITING_PROPOSAL);
+        ensureMlTriageEligible();
+        markReferred(currentTime);
+    }
+
+    private void markReferred(LocalDateTime currentTime) {
         ensureValidUpdateTime(currentTime);
 
         this.status =
@@ -456,6 +466,14 @@ public class Appointment {
             AppointmentProposal proposal,
             LocalDateTime currentTime
     ) {
+        proposeAppointment(proposal, resourceRequirements, currentTime);
+    }
+
+    public void proposeAppointment(
+            AppointmentProposal proposal,
+            ResourceRequirements requiredResources,
+            LocalDateTime currentTime
+    ) {
 
         ensureStatus(AppointmentStatus.AWAITING_PROPOSAL);
         ensureValidUpdateTime(currentTime);
@@ -472,7 +490,7 @@ public class Appointment {
             );
         }
 
-        if (!proposal.satisfies(resourceRequirements)) {
+        if (!proposal.satisfies(requiredResources)) {
             throw new IllegalArgumentException(
                     "Proposal does not satisfy resource requirements"
             );
