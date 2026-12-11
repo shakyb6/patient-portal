@@ -11,6 +11,7 @@ import com.patientportal.presentation.dto.ProposalAction;
 import com.patientportal.presentation.dto.RescheduleAppointmentRequest;
 import com.patientportal.presentation.dto.response.AppointmentResponse;
 import com.patientportal.presentation.dto.response.AppointmentSummaryResponse;
+import com.patientportal.presentation.dto.response.PatientAppointmentResponses;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -33,17 +34,19 @@ public class PatientAppointmentController {
     private final AppointmentRequestService service;
     private final AppointmentBookingService booking;
     private final AppointmentLifecycleService lifecycle;
+    private final PatientAppointmentResponses responses;
 
     public PatientAppointmentController(AppointmentRequestService service, AppointmentBookingService booking,
-                                        AppointmentLifecycleService lifecycle) {
+                                        AppointmentLifecycleService lifecycle, PatientAppointmentResponses responses) {
         this.service = service;
         this.booking = booking;
         this.lifecycle = lifecycle;
+        this.responses = responses;
     }
 
     @PostMapping
     public ResponseEntity<AppointmentResponse> createDraft(@AuthenticationPrincipal AuthenticatedUser user) {
-        AppointmentResponse draft = AppointmentResponse.from(service.createDraft(user));
+        AppointmentResponse draft = responses.detail(service.createDraft(user));
         return ResponseEntity.created(UriComponentsBuilder.fromPath(PATH)
                 .pathSegment(draft.appointmentId()).build().toUri()).body(draft);
     }
@@ -51,31 +54,31 @@ public class PatientAppointmentController {
     @GetMapping("/{id}")
     public AppointmentResponse getAppointment(
             @AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id) {
-        return AppointmentResponse.from(service.getMyAppointment(user, id));
+        return responses.detail(service.getMyAppointment(user, id));
     }
 
     @GetMapping
     public List<AppointmentSummaryResponse> listRequests(@AuthenticationPrincipal AuthenticatedUser user) {
-        return service.listMyRequests(user).stream().map(AppointmentSummaryResponse::from).toList();
+        return responses.summaries(service.listMyRequests(user));
     }
 
     @PutMapping("/{id}")
     public AppointmentResponse updateDraft(
             @AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
             @Valid @RequestBody AppointmentDraftFields draft) {
-        return AppointmentResponse.from(service.updateDraft(user, id, draft.toCommand()));
+        return responses.detail(service.updateDraft(user, id, draft.toCommand()));
     }
 
     @PostMapping("/{id}/submit")
     public AppointmentResponse submitRequest(
             @AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id) {
-        return AppointmentResponse.from(service.submitRequest(user, id));
+        return responses.detail(service.submitRequest(user, id));
     }
 
     @PostMapping("/{id}/reopen")
     public AppointmentResponse reopenDraft(
             @AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id) {
-        return AppointmentResponse.from(service.reopenDraft(user, id));
+        return responses.detail(service.reopenDraft(user, id));
     }
 
     @PostMapping("/{id}/proposal/accept")
@@ -83,7 +86,7 @@ public class PatientAppointmentController {
             @AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
             @Valid @RequestBody ProposalAction action
     ) {
-        return booking.accept(user, id, action.expectedUpdatedAt()).map(AppointmentResponse::from)
+        return booking.accept(user, id, action.expectedUpdatedAt()).map(responses::detail)
                 .orElseThrow(() -> new AppointmentStatusConflictException("The proposed slot is no longer bookable"));
     }
 
@@ -92,7 +95,7 @@ public class PatientAppointmentController {
             @AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
             @Valid @RequestBody ProposalAction action
     ) {
-        return AppointmentResponse.from(booking.reject(user, id, action.expectedUpdatedAt()));
+        return responses.detail(booking.reject(user, id, action.expectedUpdatedAt()));
     }
 
     @PostMapping("/{id}/proposal/alternative")
@@ -100,29 +103,29 @@ public class PatientAppointmentController {
             @AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
             @Valid @RequestBody ProposalAction action
     ) {
-        return AppointmentResponse.from(booking.alternative(user, id, action.expectedUpdatedAt()));
+        return responses.detail(booking.alternative(user, id, action.expectedUpdatedAt()));
     }
 
     @PostMapping("/{id}/cancel")
     public AppointmentResponse cancel(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
                                       @Valid @RequestBody CancelAppointmentRequest request) {
-        return AppointmentResponse.from(lifecycle.cancel(user, id, request.expectedUpdatedAt(), request.reason()));
+        return responses.detail(lifecycle.cancel(user, id, request.expectedUpdatedAt(), request.reason()));
     }
 
     @PostMapping("/{id}/reschedule")
     public AppointmentResponse reschedule(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
                                           @Valid @RequestBody RescheduleAppointmentRequest request) {
-        return AppointmentResponse.from(lifecycle.reschedule(user, id, request.expectedUpdatedAt(),
+        return responses.detail(lifecycle.reschedule(user, id, request.expectedUpdatedAt(),
                 request.replacementAppointmentId(), request.replacementExpectedUpdatedAt()), id);
     }
 
     @GetMapping("/upcoming")
     public List<AppointmentResponse> upcoming(@AuthenticationPrincipal AuthenticatedUser user) {
-        return lifecycle.upcoming(user).stream().map(AppointmentResponse::from).toList();
+        return responses.details(lifecycle.upcoming(user));
     }
 
     @GetMapping("/history")
     public List<AppointmentResponse> history(@AuthenticationPrincipal AuthenticatedUser user) {
-        return lifecycle.history(user).stream().map(AppointmentResponse::from).toList();
+        return responses.details(lifecycle.history(user));
     }
 }

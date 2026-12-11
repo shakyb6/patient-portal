@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
+import { usePatientResource } from '../patient/usePatientResource'
 import { usesTriage, visitTypes } from './appointmentRequests'
 import type {
   AppointmentRequest, ClinicalContext, Consent, DraftFields, Intake, Preferences, VisitType,
@@ -42,6 +43,38 @@ function Field({ id, label, children }: { id: string; label: string; children: R
       <label htmlFor={id} className="form-label">{label}</label>
       {children}
     </div>
+  )
+}
+
+type DoctorOption = { doctorId: string; fullName: string; specialization: string | null }
+type FacilityOption = { facilityId: string; name: string }
+
+function ResourcePreference<T>({ id, label, anyLabel, path, value, option, onChange }: {
+  id: string
+  label: string
+  anyLabel: string
+  path: string
+  value: string | null
+  option: (resource: T) => { id: string; label: string }
+  onChange: (id: string | null) => void
+}) {
+  const { data, error, loading, retry } = usePatientResource<T[]>(path)
+  const options = (data ?? []).map(option)
+  const missing = value !== null && !options.some((resource) => resource.id === value)
+  return (
+    <Field id={id} label={label}>
+      <select id={id} className="form-select" value={value ?? ''} disabled={loading || Boolean(error)}
+        aria-describedby={`${id}-status`} onChange={(event) => onChange(event.target.value || null)}>
+        <option value="">{anyLabel}</option>
+        {missing && <option value={value} disabled>{data ? 'Saved preference (unavailable)' : 'Saved preference'}</option>}
+        {options.map((resource) => <option key={resource.id} value={resource.id}>{resource.label}</option>)}
+      </select>
+      <div id={`${id}-status`} className="small mt-1">
+        {loading && <span role="status">Loading options…</span>}
+        {error && <><span role="status">Options could not load. </span>
+          <button type="button" className="btn btn-link btn-sm p-0" onClick={retry}>Retry {label.toLowerCase()}</button></>}
+      </div>
+    </Field>
   )
 }
 
@@ -272,13 +305,35 @@ export function AppointmentDraftForm({ request, busy, onSave }: {
                   </Field>
                 </div>
                 <div className="col-sm-6">
-                  <Field id="preferredEndTime" label="Available until">
+                  <Field id="preferredEndTime" label="Available to">
                     <input id="preferredEndTime" className="form-control" type="time"
                       value={preferences.preferredEndTime?.slice(0, 5) ?? ''}
                       onChange={(event) => changePreferences({ preferredEndTime: event.target.value || null })} />
                   </Field>
                 </div>
               </>
+            )}
+          </div>
+        </section>
+        <section aria-labelledby="resource-preferences-title" className="border-top pt-4">
+          <h2 id="resource-preferences-title" className="h5 mb-2">Care preferences</h2>
+          <p className="text-body-secondary">The clinic proposes an appointment based on availability.</p>
+          <div className="row g-3">
+            <div className="col-sm-6">
+              <ResourcePreference<FacilityOption> id="preferredFacilityId" label="Preferred facility"
+                path="/patient/facilities" anyLabel="Any available facility" value={preferences.preferredFacilityId}
+                option={(facility) => ({ id: facility.facilityId, label: facility.name })}
+                onChange={(preferredFacilityId) => changePreferences({ preferredFacilityId })} />
+            </div>
+            {(symptomBased || intake.visitType === 'PROCEDURE') && (
+              <div className="col-sm-6">
+                <ResourcePreference<DoctorOption> id="preferredDoctorId" label="Preferred doctor"
+                  path="/patient/doctors" anyLabel="Any available doctor" value={preferences.preferredDoctorId}
+                  option={(doctor) => ({
+                    id: doctor.doctorId, label: `${doctor.fullName} — ${doctor.specialization ?? 'Specialization not listed'}`,
+                  })}
+                  onChange={(preferredDoctorId) => changePreferences({ preferredDoctorId })} />
+              </div>
             )}
           </div>
         </section>

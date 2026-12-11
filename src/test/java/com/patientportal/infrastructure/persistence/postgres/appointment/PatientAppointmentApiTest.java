@@ -9,6 +9,9 @@ import com.patientportal.application.appointment.StaffAppointmentMonitoringServi
 import com.patientportal.application.appointment.AppointmentRequestService;
 import com.patientportal.application.appointment.SlotGenerationService;
 import com.patientportal.application.identity.AuthenticationService;
+import com.patientportal.application.patient.PatientResourceCatalog;
+import com.patientportal.presentation.controller.PatientResourceCatalogController;
+import com.patientportal.presentation.dto.response.PatientAppointmentResponses;
 import com.patientportal.application.triage.TriageEngine;
 import com.patientportal.application.triage.TriageEngineUnavailableException;
 import com.patientportal.domain.appointment.model.AppointmentProposal;
@@ -532,6 +535,13 @@ class PatientAppointmentApiTest {
         var resources = bookingResources();
         var appointment = offered(patient, VisitType.PROCEDURE, resources, bookingSlot(10, 45));
 
+        mvc.perform(bearer(get(APPOINTMENTS + "/" + appointment.getAppointmentId()), owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.proposal.facilityName").value("Synthetic booking clinic"))
+                .andExpect(jsonPath("$.proposal.doctorName").value("Synthetic clinician"))
+                .andExpect(jsonPath("$.proposal.nurseName").value("Synthetic clinician"))
+                .andExpect(jsonPath("$.proposal.roomName").value("Synthetic booking room"));
+
         mvc.perform(proposalAction(appointment, "accept", owner))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CONFIRMED"))
@@ -539,6 +549,7 @@ class PatientAppointmentApiTest {
                 .andExpect(jsonPath("$.booking.confirmedAt").isNotEmpty())
                 .andExpect(jsonPath("$.booking.slot.doctorId").value(resources.doctorId()))
                 .andExpect(jsonPath("$.booking.slot.nurseId").value(resources.nurseId()))
+                .andExpect(jsonPath("$.booking.slot.roomName").value("Synthetic booking room"))
                 .andExpect(jsonPath("$.proposal").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$..urgencyScore").isEmpty())
                 .andExpect(jsonPath("$..urgencyBand").isEmpty())
@@ -557,6 +568,64 @@ class PatientAppointmentApiTest {
         mvc.perform(proposalAction(confirmed, "accept", owner)).andExpect(status().isConflict());
         expectNotFound(proposalAction(confirmed, "accept", patientToken()));
         assertThat(reservations.findActiveByResource(new ResourceReference(ROOM, resources.roomId()))).hasSize(1);
+
+        facilities.save(facilities.findById(resources.facilityId()).orElseThrow().deactivate());
+        var retiredDoctor = new Staff(resources.doctorId(), "Retired clinician", "retired@example.test", StaffType.DOCTOR);
+        retiredDoctor.deactivate();
+        when(staff.findById(resources.doctorId())).thenReturn(Optional.of(retiredDoctor));
+        String path = APPOINTMENTS + "/" + confirmed.getAppointmentId();
+        mvc.perform(bearer(get(path), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.booking.slot.facilityName").value("Synthetic booking clinic"))
+                .andExpect(jsonPath("$.booking.slot.doctorName").value("Retired clinician"));
+        mvc.perform(bearer(get(APPOINTMENTS), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].booking.slot.facilityName").value("Synthetic booking clinic"));
+        expectNotFound(bearer(get(path), patientToken()));
+    }
+
+    @Test
+    void patientCatalogsRequirePatientAuthenticationAndExposeOnlyOptionFields() throws Exception {
+        String owner = patientToken();
+        String office = staffToken(UserRole.OFFICE_STAFF);
+        String doctors = "/api/patient/doctors";
+        String locations = "/api/patient/facilities";
+        for (String path : List.of(doctors, locations)) {
+            mvc.perform(get(path)).andExpect(status().isUnauthorized());
+            mvc.perform(bearer(get(path), "invalid")).andExpect(status().isUnauthorized());
+            mvc.perform(bearer(get(path), office)).andExpect(status().isForbidden());
+        }
+        when(staff.findActiveByType(StaffType.DOCTOR)).thenReturn(List.of());
+        mvc.perform(bearer(get(doctors), owner)).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        when(staff.findActiveByType(StaffType.DOCTOR)).thenReturn(List.of(
+                new Staff("dr-b", "Same Name", "b@example.test", StaffType.DOCTOR),
+                new Staff("dr-a", "Same Name", "a@example.test", StaffType.DOCTOR, " Cardiology ")));
+        mvc.perform(bearer(get(doctors), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].doctorId", contains("dr-a", "dr-b")))
+                .andExpect(jsonPath("$[0].specialization").value("Cardiology"))
+                .andExpect(jsonPath("$[1].specialization").value(nullValue()))
+                .andExpect(jsonPath("$..email").isEmpty());
+        String active = UUID.randomUUID().toString();
+        String inactive = UUID.randomUUID().toString();
+        facilities.save(Facility.create(active, "00 Active clinic"));
+        facilities.save(Facility.create(inactive, "00 Closed clinic").deactivate());
+        mvc.perform(bearer(get(locations), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].facilityId").value(active))
+                .andExpect(jsonPath("$[0].name").value("00 Active clinic"))
+                .andExpect(jsonPath("$[?(@.facilityId == '%s')]".formatted(inactive)).isEmpty());
+    }
+
+    @Test
+    void draftResourcePreferencesRoundTripWithoutChangingTheSavedTimeWindow() throws Exception {
+        String owner = patientToken();
+        String path = createDraft(owner);
+        mvc.perform(draftUpdate(path, owner, """
+                {"preferences":{"preferredDoctorId":"saved-doctor","preferredFacilityId":"saved-facility",
+                 "preferredStartTime":"09:30:00.000000123","preferredEndTime":"12:01:02.123456789"}}
+                """)).andExpect(status().isOk());
+        mvc.perform(bearer(get(path), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.preferences.preferredDoctorId").value("saved-doctor"))
+                .andExpect(jsonPath("$.preferences.preferredFacilityId").value("saved-facility"))
+                .andExpect(jsonPath("$.preferences.preferredStartTime").value("09:30:00.000000123"))
+                .andExpect(jsonPath("$.preferences.preferredEndTime").value("12:01:02.123456789"));
     }
 
     @Test
@@ -1761,6 +1830,7 @@ class PatientAppointmentApiTest {
             StaffAppointmentController.class, AppointmentLifecycleService.class,
             StaffAppointmentAccess.class, StaffAppointmentMonitoringService.class,
             AppointmentReminderService.class, AppointmentReminderJob.class,
+            PatientResourceCatalog.class, PatientResourceCatalogController.class, PatientAppointmentResponses.class,
             AppointmentExceptionHandler.class, GlobalExceptionHandler.class})
     static class Config {
     }

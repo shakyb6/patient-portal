@@ -24,6 +24,9 @@ public class StaffJpaEntity {
     @Column(nullable = false)
     private boolean active;
 
+    @Column(columnDefinition = "text")
+    private String specialization;
+
     protected StaffJpaEntity() {
     }
 
@@ -32,13 +35,15 @@ public class StaffJpaEntity {
             String fullName,
             String email,
             StaffType staffType,
-            boolean active
+            boolean active,
+            String specialization
     ) {
         this.staffId = staffId;
         this.fullName = fullName;
         this.email = email;
         this.staffType = staffType;
         this.active = active;
+        this.specialization = specialization;
     }
 
     public String getStaffId() {
@@ -59,5 +64,9 @@ public class StaffJpaEntity {
 
     public boolean isActive() {
         return active;
+    }
+
+    public String getSpecialization() {
+        return specialization;
     }
 }

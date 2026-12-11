@@ -71,6 +71,10 @@ export interface AppointmentSlot {
   facilityId?: string
   doctorId?: string
   nurseId?: string
+  facilityName?: string
+  doctorName?: string
+  nurseName?: string
+  roomName?: string
 }
 
 interface RequestState {

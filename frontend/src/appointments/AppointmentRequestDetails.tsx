@@ -25,16 +25,24 @@ export function ValidationSummary({ errors }: { errors: ValidationError[] }) {
 }
 
 export function SlotDetails({ slot }: { slot: AppointmentSlot }) {
+  const resources = [
+    ['Facility', slot.facilityName ?? slot.facilityId],
+    ['Doctor', slot.doctorName ?? slot.doctorId],
+    ['Nurse', slot.nurseName ?? slot.nurseId],
+    ['Room', slot.roomName],
+  ].filter(([, name]) => name)
   return (
     <>
       <p className="mb-2">
         {appointmentSlotLabel(slot)} (clinic time)
       </p>
-      {(slot.facilityId || slot.doctorId || slot.nurseId) && (
+      {resources.length > 0 && (
         <dl className="row mb-0">
-          {slot.facilityId && <><dt className="col-sm-4">Facility</dt><dd className="col-sm-8 text-break">{slot.facilityId}</dd></>}
-          {slot.doctorId && <><dt className="col-sm-4">Doctor</dt><dd className="col-sm-8 text-break">{slot.doctorId}</dd></>}
-          {slot.nurseId && <><dt className="col-sm-4">Nurse</dt><dd className="col-sm-8 text-break">{slot.nurseId}</dd></>}
+          {resources.map(([label, name]) => (
+            <div className="row g-0" key={label}>
+              <dt className="col-sm-4">{label}</dt><dd className="col-sm-8 text-break">{name}</dd>
+            </div>
+          ))}
         </dl>
       )}
     </>
@@ -178,8 +186,8 @@ export function SavedRequest({ request }: { request: AppointmentRequest }) {
       <DetailSection label="Preferred appointment time (clinic time)" errors={errors}
         groupFields={['preferences', 'preferredTime', 'timeSlot']} fields={[
           { field: 'preferredDate', label: 'Preferred date', value: preferences?.preferredDate && clinicDate(preferences.preferredDate) },
-          { field: 'preferredStartTime', label: 'Earliest time', value: preferences?.preferredStartTime && clinicTime(preferences.preferredStartTime) },
-          { field: 'preferredEndTime', label: 'Latest time', value: preferences?.preferredEndTime && clinicTime(preferences.preferredEndTime) },
+          { field: 'preferredStartTime', label: 'Available from', value: preferences?.preferredStartTime && clinicTime(preferences.preferredStartTime) },
+          { field: 'preferredEndTime', label: 'Available to', value: preferences?.preferredEndTime && clinicTime(preferences.preferredEndTime) },
           ...(preferences?.preferredDoctorId
             ? [{ field: 'preferredDoctorId', label: 'Preferred doctor', value: preferences.preferredDoctorId }] : []),
           ...(preferences?.preferredFacilityId

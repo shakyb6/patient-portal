@@ -3,6 +3,12 @@
 
 # Patient Portal Progress
 
+## Optional doctor and facility selection verified on 2026-12-11
+
+- Patients can choose an active doctor or facility, or leave either preference open. The existing IDs and scheduling priorities apply. Nurses and rooms are assigned automatically. The picker preserves saved values when a catalog cannot load and leaves the existing time controls and saved time precision intact.
+- Proposals and booking details display names from the actual assignments. Older bookings can still show the names of inactive resources. PostgreSQL stores optional staff specialization, and dev seeding fills only missing specializations for matching demo doctors.
+- Frontend lint and build passed, and all 436 Maven tests passed with zero failures, errors, or skips using disposable PostgreSQL 18.6. A focused API rerun covered inactive historical assignments. Headless Edge checks verified catalog failure and retry, independent preference changes, exact time preservation, and rendered names in a proposal and its confirmed booking. [CURRENT_TASK.md](CURRENT_TASK.md)
+
 ## Appointment time preferences verified on 2026-12-11
 
 - Added a responsive time-window selector to the appointment draft form. Any time maps to 09:00–17:00, Morning to 09:00–12:00, and Afternoon to 12:00–17:00 in clinic-local time. Custom time shows the existing start and end inputs.

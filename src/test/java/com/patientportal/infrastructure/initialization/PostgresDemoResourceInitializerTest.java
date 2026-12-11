@@ -186,6 +186,29 @@ class PostgresDemoResourceInitializerTest {
     }
 
     @Test
+    void fillsMissingSpecializationOnlyForKnownDemoDoctors() {
+        var missing = new Staff("DEMO-DOCTOR-1", "Existing name", "doctor1@example.test", StaffType.DOCTOR);
+        missing.deactivate();
+        staff.save(missing);
+        staff.save(new Staff("DEMO-DOCTOR-2", "Another name", "doctor2@example.test",
+                StaffType.DOCTOR, "Cardiology"));
+        staff.save(new Staff("LOCAL-DOCTOR", "Local doctor", "local@example.test", StaffType.DOCTOR));
+
+        initializer.initialize();
+        initializer.initialize();
+
+        var filled = staff.findById("DEMO-DOCTOR-1").orElseThrow();
+        assertThat(filled.getSpecialization()).isEqualTo("Family Medicine");
+        assertThat(filled.getFullName()).isEqualTo("Existing name");
+        assertThat(filled.isActive()).isFalse();
+        assertMissingSchedule(DOCTOR, "DEMO-DOCTOR-1");
+        assertThat(staff.findById("DEMO-DOCTOR-2").orElseThrow().getSpecialization()).isEqualTo("Cardiology");
+        assertThat(staff.findById("LOCAL-DOCTOR").orElseThrow().getSpecialization()).isNull();
+        assertThat(staff.findActiveByType(StaffType.DOCTOR)).extracting(Staff::getStaffId)
+                .containsExactlyInAnyOrder("DEMO-DOCTOR-2", "LOCAL-DOCTOR");
+    }
+
+    @Test
     void rollsBackTheWholeResourceSeedOnALateDatabaseFailure() {
         Facility local = Facility.create("LOCAL-FACILITY", "Local site");
         facilities.save(local);

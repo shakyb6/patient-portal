@@ -50,9 +50,9 @@ public class DemoResourceInitializer {
             return;
         }
 
-        seedClinician(new Staff("DEMO-DOCTOR-1", "Demo Doctor One", "doctor1@example.test", StaffType.DOCTOR),
+        seedClinician(new Staff("DEMO-DOCTOR-1", "Demo Doctor One", "doctor1@example.test", StaffType.DOCTOR, "Family Medicine"),
                 List.of(period(MONDAY, 9, 12), period(MONDAY, 13, 17), period(WEDNESDAY, 9, 13)));
-        seedClinician(new Staff("DEMO-DOCTOR-2", "Demo Doctor Two", "doctor2@example.test", StaffType.DOCTOR),
+        seedClinician(new Staff("DEMO-DOCTOR-2", "Demo Doctor Two", "doctor2@example.test", StaffType.DOCTOR, "Internal Medicine"),
                 List.of(period(TUESDAY, 10, 16), period(THURSDAY, 10, 16), period(SATURDAY, 9, 12)));
         seedClinician(new Staff("DEMO-NURSE-1", "Demo Nurse One", "nurse1@example.test", StaffType.NURSE),
                 List.of(period(MONDAY, 9, 17), period(WEDNESDAY, 9, 16), period(FRIDAY, 9, 13)));
@@ -76,9 +76,16 @@ public class DemoResourceInitializer {
     private void seedClinician(Staff fixture, List<WorkingPeriod> periods) {
         Optional<Staff> existing = staff.findById(fixture.getStaffId());
         if (existing.isPresent()) {
-            existing.filter(member -> member.isActive() && member.getStaffType() == fixture.getStaffType()
+            existing.filter(member -> member.getStaffType() == fixture.getStaffType()
                             && member.getEmail().equalsIgnoreCase(fixture.getEmail()))
-                    .ifPresent(member -> seedSchedule(WorkingSchedule.forStaff(member, periods)));
+                    .ifPresent(member -> {
+                        if (member.fillMissingSpecialization(fixture.getSpecialization())) {
+                            staff.save(member);
+                        }
+                        if (member.isActive()) {
+                            seedSchedule(WorkingSchedule.forStaff(member, periods));
+                        }
+                    });
         } else if (staff.findByEmail(fixture.getEmail()).isEmpty()) {
             staff.save(fixture);
             seedSchedule(WorkingSchedule.forStaff(fixture, periods));

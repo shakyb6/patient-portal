@@ -8,6 +8,7 @@ import com.patientportal.presentation.dto.AppointmentDraftFields;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.function.Function;
 
 public record AppointmentResponse(
         String appointmentId,
@@ -32,15 +33,22 @@ public record AppointmentResponse(
     }
 
     public static AppointmentResponse from(Appointment appointment, String originalAppointmentId) {
+        return from(appointment, originalAppointmentId, PatientProposal::from);
+    }
+
+    public static AppointmentResponse from(Appointment appointment, String originalAppointmentId,
+                                           Function<AppointmentProposal, PatientProposal> slotMapper) {
         AppointmentDraftFields draft = AppointmentDraftFields.from(appointment);
         List<FieldError> errors = fieldErrors(appointment);
+        boolean proposalVisible = appointment.getStatus() == AppointmentStatus.AWAITING_PATIENT_RESPONSE;
+        boolean booked = appointment.getConfirmedAt() != null;
+        PatientProposal slot = proposalVisible || booked ? slotMapper.apply(appointment.getProposal()) : null;
         return new AppointmentResponse(
                 appointment.getAppointmentId(), appointment.getStatus(), appointment.getRequestReference(),
                 appointment.getCreatedAt(), appointment.getUpdatedAt(), appointment.getSubmittedAt(),
                 draft.intake(), draft.clinicalContext(), draft.preferences(), draft.resourceRequirements(),
-                draft.triageConsent(), errors, appointment.getStatus() == AppointmentStatus.AWAITING_PATIENT_RESPONSE
-                        ? PatientProposal.from(appointment.getProposal()) : null,
-                appointment.getConfirmedAt() != null ? ConfirmedBooking.from(appointment) : null,
+                draft.triageConsent(), errors, proposalVisible ? slot : null,
+                booked ? new ConfirmedBooking(appointment.getAppointmentNumber(), appointment.getConfirmedAt(), slot) : null,
                 Lifecycle.from(appointment), originalAppointmentId);
     }
 
@@ -67,22 +75,19 @@ public record AppointmentResponse(
     }
 
     public record ConfirmedBooking(String appointmentNumber, LocalDateTime confirmedAt, PatientProposal slot) {
-        private static ConfirmedBooking from(Appointment appointment) {
-            return new ConfirmedBooking(appointment.getAppointmentNumber(), appointment.getConfirmedAt(),
-                    PatientProposal.from(appointment.getProposal()));
-        }
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record PatientProposal(
-            LocalDateTime startTime, LocalDateTime endTime, String facilityId, String doctorId, String nurseId
+            LocalDateTime startTime, LocalDateTime endTime, String facilityId, String doctorId, String nurseId,
+            String facilityName, String doctorName, String nurseName, String roomName
     ) {
         static PatientProposal from(AppointmentProposal proposal) {
             if (proposal == null) {
                 return null;
             }
             return new PatientProposal(proposal.timeSlot().startTime(), proposal.timeSlot().endTime(),
-                    proposal.facilityId(), proposal.doctorId(), proposal.nurseId());
+                    proposal.facilityId(), proposal.doctorId(), proposal.nurseId(), null, null, null, null);
         }
     }
 

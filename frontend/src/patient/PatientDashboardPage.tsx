@@ -106,7 +106,9 @@ export function PatientDashboardPage() {
                 <>
                   <p className="h4 mb-2">{next.intake?.visitType ? visitTypes[next.intake.visitType] : 'Appointment'}</p>
                   <p className="mb-1">{appointmentSlotLabel(nextSlot)} (clinic time)</p>
-                  {nextSlot.facilityId && <p className="text-body-secondary mb-2 text-break">Facility: {nextSlot.facilityId}</p>}
+                  {(nextSlot.facilityName || nextSlot.facilityId) && (
+                    <p className="text-body-secondary mb-2 text-break">Facility: {nextSlot.facilityName ?? nextSlot.facilityId}</p>
+                  )}
                   <Link className="d-inline-block mt-2" to={appointmentPath(next.appointmentId)}>View appointment</Link>
                 </>
               )}

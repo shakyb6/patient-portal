@@ -14,7 +14,8 @@ public class StaffMapper {
                 staff.getFullName(),
                 staff.getEmail(),
                 staff.getStaffType(),
-                staff.isActive()
+                staff.isActive(),
+                staff.getSpecialization()
         );
     }
 
@@ -24,7 +25,8 @@ public class StaffMapper {
                 entity.getStaffId(),
                 entity.getFullName(),
                 entity.getEmail(),
-                entity.getStaffType()
+                entity.getStaffType(),
+                entity.getSpecialization()
         );
 
         if (!entity.isActive()) {

@@ -8,12 +8,17 @@ public class Staff {
     private final StaffType staffType;
 
     private boolean active;
+    private String specialization;
 
     public Staff(
             String staffId,
             String fullName,
             String email,
             StaffType staffType) {
+        this(staffId, fullName, email, staffType, null);
+    }
+
+    public Staff(String staffId, String fullName, String email, StaffType staffType, String specialization) {
 
         if (staffId == null || staffId.isBlank()
                 || fullName == null || fullName.isBlank()
@@ -28,6 +33,24 @@ public class Staff {
         this.email = email.trim().toLowerCase();
         this.staffType = staffType;
         this.active = true;
+        this.specialization = normalizeSpecialization(specialization);
+    }
+
+    public String getSpecialization() {
+        return specialization;
+    }
+
+    public boolean fillMissingSpecialization(String value) {
+        String normalized = normalizeSpecialization(value);
+        if (specialization != null || normalized == null) {
+            return false;
+        }
+        specialization = normalized;
+        return true;
+    }
+
+    private static String normalizeSpecialization(String value) {
+        return value == null || value.isBlank() ? null : value.strip();
     }
 
     public boolean isActive() {
