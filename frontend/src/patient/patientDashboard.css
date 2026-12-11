@@ -1,0 +1,33 @@
+.dashboard-welcome {
+  background: linear-gradient(115deg, #143b41, #00665d);
+  color: #fff;
+}
+
+.dashboard-welcome :focus-visible {
+  outline-color: #b9efe0;
+}
+
+.dashboard-summary,
+.dashboard-panel {
+  --bs-card-bg: #fff;
+  --bs-card-border-color: var(--portal-border);
+}
+
+.dashboard-summary > a {
+  color: var(--portal-ink);
+  border-radius: inherit;
+}
+
+.dashboard-summary:hover,
+.dashboard-summary:focus-within {
+  border-color: var(--portal-accent);
+}
+
+.dashboard-summary > a:hover {
+  background-color: #f4fbf9;
+}
+
+.dashboard-arrow {
+  color: var(--portal-accent);
+  flex-shrink: 0;
+}

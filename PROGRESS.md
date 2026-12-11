@@ -3,6 +3,39 @@
 
 # Patient Portal Progress
 
+## Appointment time preferences verified on 2026-12-11
+
+- Added a responsive time-window selector to the appointment draft form. Any time maps to 09:00–17:00, Morning to 09:00–12:00, and Afternoon to 12:00–17:00 in clinic-local time. Custom time shows the existing start and end inputs.
+- Presets use the existing `preferredStartTime` and `preferredEndTime` fields. Saved ranges reopen in the matching preset or as Custom time. Incomplete drafts, untouched time precision, and existing date, doctor, and facility preferences are preserved.
+- Frontend lint and build passed. All 141 targeted appointment API and scheduling tests passed against disposable PostgreSQL 18.6 where applicable. Headless Edge checks verified each preset’s saved values, draft reloads, partial and precise custom ranges, responsive and keyboard behavior, and proposal generation after submitting Morning.
+
+## Patient dashboard verified on 2026-12-10
+
+- Patient home now shows a personalized welcome and a prominent Request Appointment button that opens the existing request workflow. Clickable Bootstrap cards summarize upcoming bookings, requests needing action, the latest insurance submission, and total notifications. The dashboard also shows the next appointment, three prioritized actions, up to three recent notifications, and quick links.
+- Five authenticated reads load in parallel through the existing Axios client. Each section handles its own loading, empty, and error states. Retries fetch only the affected data, and leaving the dashboard cancels active reads. [CURRENT_TASK.md](CURRENT_TASK.md)
+- Frontend lint and build passed. All 121 targeted Maven appointment, records, and JWT tests passed. Headless Edge checks used Vite, Spring Boot, and disposable PostgreSQL 18.6 with synthetic accounts. They verified API-derived counts, sorting and links, mobile and desktop layouts, keyboard focus, independent loading and retry, and isolation through sign-out, expiry, and role changes. The empty insurance response and browser expiry were simulated.
+
+## Patient profile, records, and notifications frontend verified on 2026-12-10
+
+- Added patient-only Profile, Records, and Notifications pages within the shared Bootstrap layout. The profile shows identity fields as read-only and saves the patient phone, complete address, and complete emergency contact in one request.
+- Patients can submit insurance and track pending, verified, or rejected submissions. Corrections create a new submission. Member and group numbers appear on detail only. Read-only bills preserve exact decimal amounts and currency codes. Lab report details render results as plain text with line breaks.
+- The notification feed follows the server’s order and page counts. It refreshes from page one and links to the relevant owned appointment or insurance submission, including both bookings for a rescheduled appointment. [CURRENT_TASK.md](CURRENT_TASK.md)
+- Frontend lint and build passed. All 31 targeted Maven records, notification, and JWT tests passed against disposable PostgreSQL 18.6 where applicable. Headless Edge checks through Vite and Spring Boot verified contact validation and persistence, insurance review outcomes, precise amounts and literal lab text, feed pagination and links, ownership and staff denial, retry and session expiry handling, and keyboard and responsive layouts.
+
+## Patient booking frontend verified on 2026-12-10
+
+- Added patient-only Upcoming and History views under My appointments. They preserve the server’s order and link to the shared appointment detail page for clinic-local slots, booking references, cancellation reasons, and lifecycle dates.
+- Patients can confirm cancellation with a reason or review an existing same-type proposal and confirm a reschedule. The UI sends the exact displayed revisions and uses the saved results. The original and replacement link to each other immediately after rescheduling. The original retains its replacement link on later reads.
+- Booking conflicts and uncertain responses reload the saved records before another attempt. Rescheduling refreshes both records and requires the patient to review and confirm again. The Spring Boot APIs continue to enforce ownership, the cutoff, availability, and atomic reservation changes. [CURRENT_TASK.md](CURRENT_TASK.md)
+- Frontend lint and build passed. All 94 patient appointment API tests and 14 JWT acceptance tests passed against disposable PostgreSQL 18.6 where applicable. Headless Edge checks through Vite and Spring Boot verified cancellation and cutoff, both exact reschedule revisions, the resulting lists and links, an overlapping proposal, stale original and replacement revisions, recovery after a lost cancellation response, role and ownership checks, and mobile, desktop, and keyboard navigation.
+
+## Patient appointment request frontend verified on 2026-12-10
+
+- Added patient-only request list and detail views inside the shared Bootstrap portal layout. Patients can create and save incomplete drafts, open saved requests through direct links, submit current edits, and reopen invalid requests under the original reference.
+- The draft form supports all five visit types, optional clinical data for planned services, and separate information confirmation and automated triage consent. Full draft replacements preserve unanswered and explicitly empty lists, optional resource and preference fields, and clinic-local date and time values.
+- Request details display saved validation errors and workflow status, active proposals, and booking information. Proposal actions send the current detail revision and reload the saved request after HTTP 409. The frontend uses the existing patient APIs and authentication. [CURRENT_TASK.md](CURRENT_TASK.md)
+- Frontend lint and build passed. All 94 patient appointment API tests and 14 JWT acceptance tests passed against disposable PostgreSQL 18.6 where applicable. Headless Edge smoke tests through Vite and Spring Boot covered incomplete drafts, all visit types and consent answers, HTTP 200 validation and correction, rejected saves and duplicate-action protection, a real stale revision followed by an alternative and booking, patient ownership, staff denial, and keyboard and responsive layouts.
+
 ## Separate patient and staff sign-in verified on 2026-12-10
 
 - Added `/login/patient` for patients and `/login/staff` for office staff and administrators. Both pages use the shared Bootstrap form and layout. The root and legacy `/login` lead to patient sign-in for signed-out users. Protected links choose the appropriate login and restore the destination when the account has access.

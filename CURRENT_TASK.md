@@ -1,32 +1,31 @@
-# Separate patient and staff sign-in
+# Optional Doctor Selection
 
-**Status** — Implemented and verified on 2026-12-10.
+**Status** — Proposed. Implementation approval is pending.
 
 ## Objective
 
-Provide distinct patient and staff login pages using the existing Bootstrap layout, shared `SignIn` form, Axios client, and authentication Context. The Spring Boot API remains the authority for account eligibility, roles, and patient ownership. [Specification §5 and §13](SPECIFICATION.md) · [Verified frontend baseline](PROGRESS.md)
+Let a patient optionally choose a preferred doctor when editing an appointment request. Show active doctors as `Name — Specialization` and include `Any available doctor`. Reuse the existing `preferredDoctorId` and scheduling rules. [SPECIFICATION.md](SPECIFICATION.md#7-appointment-request-apt) · [PROGRESS.md](PROGRESS.md)
 
-## Routes and roles
+## Verified baseline
 
-| Login page | Accepted roles from `GET /api/auth/me` | Default destination |
-| --- | --- | --- |
-| `/login/patient` | `PATIENT` | `/patient` |
-| `/login/staff` | `OFFICE_STAFF` or `ADMIN` | `/admin` for administrators, `/staff` for office staff |
-
-Keep `/login` as a shortcut to patient sign-in and keep it as the signed-out entry point from `/`. Give each login page a distinct heading and a link to the other page. Redirect signed-out visits to `/patient` to patient sign-in and visits to `/staff` or `/admin` to staff sign-in. After login, restore the requested route only if it belongs to that portal and the account has access. Otherwise use the default destination.
+- `Staff`, `StaffJpaEntity`, and `StaffMapper` currently have no specialization field. `StaffRepository.findActiveByType(StaffType.DOCTOR)` already returns active doctors through the PostgreSQL adapter.
+- The patient draft DTO, PostgreSQL appointment mapping, and React draft state already carry `preferences.preferredDoctorId`. `AppointmentDraftForm` has no doctor picker.
+- `SlotGenerationService` already prioritizes the preferred doctor when suitable and available. It checks the existing resource and slot rules and can fall back to another doctor. Under the current visit rules, consultations, follow-ups, and procedures use a doctor.
 
 ## Proposed implementation
 
-1. Parameterize the existing login route and `SignIn` form with the portal being used. Keep the current fields, validation, pending state, and credential and network error handling.
-2. Use the same `POST /api/auth/login` request to obtain a JWT, then send it to `GET /api/auth/me` in the bearer header. Check the returned roles against the selected login page before storing the user or activating the token in Context. On mismatch, discard the candidate token and keep the user signed out on the current page. Show a message directing them to the other sign-in page. A pending attempt from a page the user has left must never activate a session.
-3. Preserve the existing role guards, token expiry, 401 and 403 handling, and local sign-out. Return users to the relevant login page when their session ends. Keep tokens and credentials out of browser storage, URLs, and logs. Use the existing Vite proxy and backend endpoints as implemented.
+1. **Specialization.** Add optional specialization text to the existing `Staff` model, mapper, and a nullable column on the existing PostgreSQL `staff` table. Trim supplied text and treat missing or blank values as absent. Preserve existing constructor callers, staff types, scheduling references, and old rows. Give newly seeded dev doctors synthetic specializations while preserving existing fixture rows.
+2. **Patient doctor list.** Add `GET /api/patient/doctors` behind the current JWT patient authorization and holder verification. Reuse `findActiveByType(DOCTOR)` in a small read-only application service. Return only `doctorId`, `fullName`, and nullable `specialization` in a dedicated DTO. Sort by name, then ID. Return an empty array when there are no active doctors.
+3. **Draft picker.** Extend the existing appointment draft form and Axios client. Show the optional picker for visits that use a doctor. Display `Name — Specialization`, using `Specialization not listed` for an active doctor whose field is absent. Select `Any available doctor` by default for an unset preference. Choosing it clears only `preferredDoctorId` to null. Choosing a doctor saves that doctor's ID through the existing draft update. Explain that this is a preference and the proposed doctor depends on availability.
+4. **Existing drafts and request handling.** Restore a saved selection by ID. If the doctor is absent from a successfully loaded list, show the saved preference as unavailable and let the patient clear or replace it. Keep unrelated draft fields and the saved doctor ID intact when the list fails to load or when the field is hidden. Allow saving without the catalog, and show a retry for the failed read.
+
+Use the existing Staff aggregate and scheduling logic. Specialization is display information. Specialty matching, specialization filters, and clinician management endpoints are outside this task.
 
 ## Acceptance criteria
 
-- [x] Each login page identifies its audience and links to the other. The root and legacy `/login` lead signed-out users to patient sign-in.
-- [x] Synthetic patient, office staff, and administrator accounts can sign in on their allowed pages and reach the expected destinations. Signed-out deep links lead to the appropriate login page. Sign-in restores permitted destinations and falls back to the account's default when the requested route requires a different role.
-- [x] A patient is rejected on the staff page, and office staff and administrators are rejected on the patient page. Each mismatch shows clear feedback, leaves the user signed out, and keeps the candidate token out of Context, browser storage, and subsequent API requests. The user can retry or switch pages. Switching during a pending login cannot activate the abandoned attempt.
-- [x] Verify invalid credentials, expiry, sign-out, authenticated 401, and 403. After a reload, a protected page still requires sign-in. Wrong-role protected routes still show access denied.
-- [x] Run frontend lint and build, the targeted Maven JWT acceptance suite, and browser checks against the existing API using synthetic dev accounts. Record verified results in `PROGRESS.md` after implementation.
+- [ ] PostgreSQL round-trips specialization and can read existing staff rows with null specialization. Existing staff constructors and active/inactive behavior still work.
+- [ ] The doctor API returns only active doctors in stable order, including active rows with missing specialization. It returns an empty array when appropriate and exposes no email or account data. Verify HTTP 401 without valid authentication and HTTP 403 for authenticated users without the patient role.
+- [ ] The form displays the doctor labels and `Any available doctor`, restores an existing selection, and saves or clears only `preferredDoctorId`. Verify empty and failed catalog states, a saved doctor who is no longer active, and a visit that uses no doctor.
+- [ ] Existing scheduling still prefers an eligible, available doctor and falls back when that doctor is unavailable. Verify PostgreSQL persistence, JWT/API tests, frontend lint and build, and a browser check using synthetic data. Record verified results in PROGRESS.md after implementation.
 
-Backend changes, feature screens, and trained ML integration are outside this increment.
+Wait for approval before changing Java, database mappings, or frontend code. [AGENTS.md](AGENTS.md)

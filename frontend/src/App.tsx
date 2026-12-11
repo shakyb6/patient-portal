@@ -5,16 +5,42 @@ import type { Role } from './auth/api'
 import { SignIn } from './auth/SignIn'
 import { loginPortals } from './auth/loginPortals'
 import type { LoginPortal } from './auth/loginPortals'
+import { AppointmentRequestPage } from './appointments/AppointmentRequestPage'
+import { AppointmentRequestsPage } from './appointments/AppointmentRequestsPage'
+import { AppointmentBookingsPage } from './appointments/AppointmentBookingsPage'
+import { appointmentRequestsPath, bookingPaths } from './appointments/appointmentRequests'
+import { PatientProfilePage } from './patient/PatientProfilePage'
+import { PatientRecordsLayout } from './patient/PatientRecordsLayout'
+import { PatientInsurancePage, PatientInsuranceDetailPage } from './patient/PatientInsurancePages'
+import { PatientBillsPage, PatientBillDetailPage } from './patient/PatientBillPages'
+import { PatientLabReportsPage, PatientLabReportDetailPage } from './patient/PatientLabReportPages'
+import { PatientNotificationsPage } from './patient/PatientNotificationsPage'
+import { PatientDashboardPage } from './patient/PatientDashboardPage'
+import { patientPaths } from './patient/patientResources'
 
 interface Portal {
   path: string
   label: string
   roles: Role[]
   loginPortal: LoginPortal
-  description: string
+  description?: string
 }
 
-const portals: Portal[] = [
+const patientPortal: Portal = {
+  path: '/patient',
+  label: 'Patient home',
+  roles: ['PATIENT'],
+  loginPortal: 'patient',
+}
+
+const appointmentDetailRoute = `${appointmentRequestsPath}/:id`
+const recordSections = [patientPaths.insurance, patientPaths.bills, patientPaths.labReports]
+
+function isPatientRecord(path: string) {
+  return recordSections.some((section) => matchPath(section, path) || matchPath(`${section}/:id`, path))
+}
+
+const staffPortals: Portal[] = [
   {
     path: '/admin',
     label: 'Administration',
@@ -29,14 +55,18 @@ const portals: Portal[] = [
     loginPortal: 'staff',
     description: 'Appointment monitoring tools will appear here when available.',
   },
-  {
-    path: '/patient',
-    label: 'Patient home',
-    roles: ['PATIENT'],
-    loginPortal: 'patient',
-    description: 'Your appointments, records, and notifications will appear here when available.',
-  },
 ]
+const portals = [...staffPortals, patientPortal]
+
+function requestedRoute(path: string) {
+  const portal = portals.find((portal) => matchPath(portal.path, path))
+  if (portal) return { portal, path: portal.path }
+  if (matchPath(appointmentRequestsPath, path) || matchPath(appointmentDetailRoute, path)
+    || matchPath(patientPaths.profile, path) || matchPath(patientPaths.notifications, path) || isPatientRecord(path)) {
+    return { portal: patientPortal, path }
+  }
+  return null
+}
 
 function hasAccess(portal: Portal, roles: Role[]) {
   return portal.roles.some((role) => roles.includes(role))
@@ -62,10 +92,8 @@ function LoginRoute({ portal }: { portal: LoginPortal }) {
 
   if (user) {
     const returnTo = state?.returnTo
-    const requested = typeof returnTo === 'string'
-      ? portals.find((section) => section.loginPortal === portal && matchPath(section.path, returnTo))
-      : undefined
-    const destination = requested && hasAccess(requested, user.roles)
+    const requested = typeof returnTo === 'string' ? requestedRoute(returnTo) : null
+    const destination = requested?.portal.loginPortal === portal && hasAccess(requested.portal, user.roles)
       ? requested.path
       : portalHome(user.roles, loginPortal ?? undefined)
     return <Navigate to={destination} replace />
@@ -90,9 +118,14 @@ function RequireSignIn() {
   const { user, loginPortal } = useAuth()
   const { pathname } = useLocation()
   if (user) return <Outlet />
-  const requested = portals.find((portal) => matchPath(portal.path, pathname))
-  const destination = loginPortals[loginPortal ?? requested?.loginPortal ?? 'patient'].path
+  const requested = requestedRoute(pathname)
+  const destination = loginPortals[loginPortal ?? requested?.portal.loginPortal ?? 'patient'].path
   return <Navigate to={destination} replace state={loginPortal ? null : { returnTo: pathname }} />
+}
+
+function RequirePatient() {
+  const { user } = useAuth()
+  return user && hasAccess(patientPortal, user.roles) ? <Outlet /> : <AccessDenied />
 }
 
 function PortalLayout() {
@@ -122,6 +155,17 @@ function PortalLayout() {
             {availablePortals.map(({ path, label }) => (
               <NavLink className="portal-nav-link" key={path} to={path} end>{label}</NavLink>
             ))}
+            {hasAccess(patientPortal, user.roles) && (
+              <>
+                <NavLink className={({ isActive }) => isActive || matchPath(bookingPaths.history, pathname)
+                  ? 'portal-nav-link active' : 'portal-nav-link'} to={bookingPaths.upcoming} end>My appointments</NavLink>
+                <NavLink className="portal-nav-link" to={appointmentRequestsPath} end>Appointment requests</NavLink>
+                <NavLink className="portal-nav-link" to={patientPaths.profile} end>Profile</NavLink>
+                <NavLink className={() => isPatientRecord(pathname) ? 'portal-nav-link active' : 'portal-nav-link'}
+                  to={patientPaths.insurance} end>Records</NavLink>
+                <NavLink className="portal-nav-link" to={patientPaths.notifications} end>Notifications</NavLink>
+              </>
+            )}
           </nav>
         )}
       </header>
@@ -188,9 +232,26 @@ export default function App() {
       <Route path={loginPortals.staff.path} element={<LoginRoute portal="staff" />} />
       <Route element={<RequireSignIn />}>
         <Route element={<PortalLayout />}>
-          {portals.map((portal) => (
+          {staffPortals.map((portal) => (
             <Route key={portal.path} path={portal.path} element={<PortalLanding portal={portal} />} />
           ))}
+          <Route element={<RequirePatient />}>
+            <Route path={patientPortal.path} element={<PatientDashboardPage />} />
+            <Route path={appointmentRequestsPath} element={<AppointmentRequestsPage />} />
+            <Route path={bookingPaths.upcoming} element={<AppointmentBookingsPage key="upcoming" view="upcoming" />} />
+            <Route path={bookingPaths.history} element={<AppointmentBookingsPage key="history" view="history" />} />
+            <Route path={appointmentDetailRoute} element={<AppointmentRequestPage />} />
+            <Route path={patientPaths.profile} element={<PatientProfilePage />} />
+            <Route path={patientPaths.notifications} element={<PatientNotificationsPage />} />
+            <Route element={<PatientRecordsLayout />}>
+              <Route path={patientPaths.insurance} element={<PatientInsurancePage />} />
+              <Route path={`${patientPaths.insurance}/:id`} element={<PatientInsuranceDetailPage />} />
+              <Route path={patientPaths.bills} element={<PatientBillsPage />} />
+              <Route path={`${patientPaths.bills}/:id`} element={<PatientBillDetailPage />} />
+              <Route path={patientPaths.labReports} element={<PatientLabReportsPage />} />
+              <Route path={`${patientPaths.labReports}/:id`} element={<PatientLabReportDetailPage />} />
+            </Route>
+          </Route>
           <Route path="/access-denied" element={<AccessDenied />} />
         </Route>
       </Route>
