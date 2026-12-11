@@ -2,9 +2,9 @@ package com.patientportal.presentation.dto.response;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.patientportal.domain.appointment.model.Appointment;
+import com.patientportal.domain.appointment.model.AppointmentProposal;
 import com.patientportal.domain.appointment.model.AppointmentStatus;
 import com.patientportal.domain.appointment.model.AppointmentSummary;
-import com.patientportal.domain.appointment.repository.AppointmentRepository.AppointmentPage;
 import com.patientportal.domain.triage.model.TriageAssessment;
 import com.patientportal.domain.triage.model.TriageAssessmentStatus;
 import com.patientportal.domain.triage.model.TriageAuditEvent;
@@ -15,13 +15,15 @@ import com.patientportal.domain.triage.model.UrgencyBand;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 public record StaffAppointmentResponse(
         AppointmentSummaryResponse appointment, List<AppointmentResponse.FieldError> validationErrors,
         @JsonInclude(JsonInclude.Include.NON_NULL) AppointmentResponse.Lifecycle lifecycle
 ) {
-    public static StaffAppointmentResponse from(Appointment appointment) {
-        return new StaffAppointmentResponse(AppointmentSummaryResponse.from(AppointmentSummary.from(appointment)),
+    static StaffAppointmentResponse from(Appointment appointment,
+                                         Function<AppointmentProposal, AppointmentResponse.PatientProposal> slots) {
+        return new StaffAppointmentResponse(AppointmentSummaryResponse.from(AppointmentSummary.from(appointment), slots),
                 AppointmentResponse.fieldErrors(appointment), AppointmentResponse.Lifecycle.from(appointment));
     }
 
@@ -32,10 +34,6 @@ public record StaffAppointmentResponse(
     }
 
     public record SearchPage(List<AppointmentSummaryResponse> items, int page, int size, long totalItems) {
-        public static SearchPage from(AppointmentPage results, int page, int size) {
-            return new SearchPage(results.items().stream().map(AppointmentSummaryResponse::from).toList(),
-                    page, size, results.totalItems());
-        }
     }
 
     public record Retry(StaffAppointmentResponse appointment, List<Triage> assessments) {

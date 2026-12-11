@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { AppointmentDraftForm } from './AppointmentDraftForm'
 import { BookingDetails, ProposalOptions, SavedRequest, ValidationSummary } from './AppointmentRequestDetails'
 import { BookingActions } from './BookingActions'
+import { DeleteDraftAction } from './DeleteDraftAction'
 import { appointmentStatus } from './appointmentDisplay'
 import { appointmentError, appointmentHttpStatus, appointmentPath, appointmentRequests, appointmentRequestsPath, bookingPaths } from './appointmentRequests'
 import type { AppointmentRequest, DraftFields } from './appointmentRequests'
@@ -126,6 +127,49 @@ function AppointmentRequestScreen({ id }: { id: string }) {
     }, submit ? '' : 'Draft saved.')
   }
 
+  async function deleteDraft(draft: AppointmentRequest) {
+    const active = scope.current
+    if (!active || active.signal.aborted || writing.current || loading || needsRefresh) return
+    writing.current = true
+    setPending(true)
+    setError('')
+    setNotice('')
+
+    function returnToList(result: 'deleted' | 'missing') {
+      if (!active?.signal.aborted) {
+        void navigate(appointmentRequestsPath, { replace: true, state: { draftDeletion: result } })
+      }
+    }
+
+    try {
+      await appointmentRequests.deleteDraft(draft, active.signal)
+      returnToList('deleted')
+    } catch (error) {
+      if (active.signal.aborted) return
+      const status = appointmentHttpStatus(error)
+      if (status === 404) {
+        returnToList('missing')
+      } else if (status === 409 || status === undefined || status >= 500) {
+        try {
+          await refreshDetails(id, active.signal, setRequest)
+          if (!active.signal.aborted) setError(`${appointmentError(error)} The latest saved request is shown below.`)
+        } catch (refreshError) {
+          if (active.signal.aborted) return
+          if (appointmentHttpStatus(refreshError) === 404) returnToList('missing')
+          else {
+            setNeedsRefresh(true)
+            setError(`${appointmentError(error)} Reload the request before trying again.`)
+          }
+        }
+      } else {
+        setError(appointmentError(error))
+      }
+    } finally {
+      writing.current = false
+      if (!active.signal.aborted) setPending(false)
+    }
+  }
+
   const busy = loading || pending || needsRefresh
   const originalId = request?.originalAppointmentId
     ?? (typeof state?.originalAppointmentId === 'string' ? state.originalAppointmentId : undefined)
@@ -153,7 +197,15 @@ function AppointmentRequestScreen({ id }: { id: string }) {
         <>
           <ValidationSummary errors={request.validationErrors} />
           {request.status === 'DRAFT' ? (
-            <AppointmentDraftForm key={request.updatedAt} request={request} busy={busy} onSave={save} />
+            <>
+              <AppointmentDraftForm key={request.updatedAt} request={request} busy={busy} onSave={save} />
+              {request.canDeleteDraft && (
+                <div className="border-top mt-4 pt-3">
+                  <DeleteDraftAction key={request.updatedAt} busy={busy} warnAboutEdits
+                    onDelete={() => deleteDraft(request)} />
+                </div>
+              )}
+            </>
           ) : (
             <>
               {request.status === 'INVALID' && (

@@ -7,6 +7,7 @@ import com.patientportal.domain.appointment.model.AppointmentStatus;
 import com.patientportal.domain.appointment.model.VisitType;
 import com.patientportal.presentation.dto.ProposalAction;
 import com.patientportal.presentation.dto.response.AppointmentResponse;
+import com.patientportal.presentation.dto.response.PatientAppointmentResponses;
 import com.patientportal.presentation.dto.response.StaffAppointmentResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -28,10 +29,13 @@ import java.util.List;
 public class StaffAppointmentController {
     private final AppointmentLifecycleService lifecycle;
     private final StaffAppointmentMonitoringService monitoring;
+    private final PatientAppointmentResponses responses;
 
-    public StaffAppointmentController(AppointmentLifecycleService lifecycle, StaffAppointmentMonitoringService monitoring) {
+    public StaffAppointmentController(AppointmentLifecycleService lifecycle, StaffAppointmentMonitoringService monitoring,
+                                      PatientAppointmentResponses responses) {
         this.lifecycle = lifecycle;
         this.monitoring = monitoring;
+        this.responses = responses;
     }
 
     @GetMapping("/dashboard")
@@ -51,12 +55,13 @@ public class StaffAppointmentController {
         if ((long) page * size > Integer.MAX_VALUE) {
             throw new ServletRequestBindingException("Appointment page offset is too large");
         }
-        return StaffAppointmentResponse.SearchPage.from(monitoring.search(user, q, status, visitType, page, size), page, size);
+        var results = monitoring.search(user, q, status, visitType, page, size);
+        return new StaffAppointmentResponse.SearchPage(responses.summaries(results.items()), page, size, results.totalItems());
     }
 
     @GetMapping("/{id}")
     public StaffAppointmentResponse detail(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id) {
-        return StaffAppointmentResponse.from(monitoring.detail(user, id));
+        return responses.staffDetail(monitoring.detail(user, id));
     }
 
     @GetMapping("/{id}/triage")
@@ -69,19 +74,19 @@ public class StaffAppointmentController {
     public StaffAppointmentResponse.Retry retry(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
                                                 @Valid @RequestBody ProposalAction request) {
         var outcome = monitoring.retry(user, id, request.expectedUpdatedAt());
-        return new StaffAppointmentResponse.Retry(StaffAppointmentResponse.from(outcome.appointment()),
+        return new StaffAppointmentResponse.Retry(responses.staffDetail(outcome.appointment()),
                 outcome.assessments().stream().map(StaffAppointmentResponse.Triage::from).toList());
     }
 
     @PostMapping("/{id}/complete")
     public AppointmentResponse complete(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
                                         @Valid @RequestBody ProposalAction request) {
-        return AppointmentResponse.from(lifecycle.complete(user, id, request.expectedUpdatedAt()));
+        return responses.detail(lifecycle.complete(user, id, request.expectedUpdatedAt()));
     }
 
     @PostMapping("/{id}/no-show")
     public AppointmentResponse noShow(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
                                       @Valid @RequestBody ProposalAction request) {
-        return AppointmentResponse.from(lifecycle.markNoShow(user, id, request.expectedUpdatedAt()));
+        return responses.detail(lifecycle.markNoShow(user, id, request.expectedUpdatedAt()));
     }
 }

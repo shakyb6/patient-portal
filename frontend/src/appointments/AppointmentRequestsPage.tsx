@@ -1,15 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { appointmentStatus } from './appointmentDisplay'
-import { appointmentError, appointmentPath, appointmentRequests, visitTypes } from './appointmentRequests'
+import { appointmentError, appointmentHttpStatus, appointmentPath, appointmentRequests, visitTypes } from './appointmentRequests'
 import type { AppointmentSummary } from './appointmentRequests'
+import { DeleteDraftAction } from './DeleteDraftAction'
 
 export function AppointmentRequestsPage() {
   const [requests, setRequests] = useState<AppointmentSummary[] | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [loadError, setLoadError] = useState('')
-  const [createError, setCreateError] = useState('')
+  const [writeError, setWriteError] = useState('')
   const [creating, setCreating] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const { state } = useLocation()
+  const [notice, setNotice] = useState(state?.draftDeletion === 'deleted' ? 'Draft deleted.' : '')
+  const missingDraft = state?.draftDeletion === 'missing' && !notice && !writeError
   const scope = useRef<AbortController | null>(null)
   const writing = useRef(false)
   const navigate = useNavigate()
@@ -30,31 +35,67 @@ export function AppointmentRequestsPage() {
     if (!active || active.signal.aborted || writing.current) return
     writing.current = true
     setCreating(true)
-    setCreateError('')
+    setWriteError('')
+    setNotice('')
     try {
       const draft = await appointmentRequests.create()
       if (!active.signal.aborted) void navigate(appointmentPath(draft.appointmentId))
     } catch (error) {
-      if (!active.signal.aborted) setCreateError(appointmentError(error))
+      if (!active.signal.aborted) setWriteError(appointmentError(error))
     } finally {
       writing.current = false
       if (!active.signal.aborted) setCreating(false)
     }
   }
 
+  async function deleteDraft(request: AppointmentSummary) {
+    const active = scope.current
+    if (!active || active.signal.aborted || writing.current) return
+    writing.current = true
+    setDeleting(true)
+    setWriteError('')
+    setNotice('')
+    try {
+      await appointmentRequests.deleteDraft(request, active.signal)
+      if (active.signal.aborted) return
+      setRequests((current) => current?.filter((item) => item.appointmentId !== request.appointmentId) ?? null)
+      setNotice('Draft deleted.')
+      setLoadError('')
+      setLoadAttempt((attempt) => attempt + 1)
+    } catch (error) {
+      if (active.signal.aborted) return
+      const status = appointmentHttpStatus(error)
+      if (status === 404) {
+        setRequests((current) => current?.filter((item) => item.appointmentId !== request.appointmentId) ?? null)
+      }
+      setWriteError(appointmentError(error))
+      if (status === 409 || status === 404 || status === undefined || status >= 500) {
+        setLoadError('')
+        setLoadAttempt((attempt) => attempt + 1)
+      }
+    } finally {
+      writing.current = false
+      if (!active.signal.aborted) setDeleting(false)
+    }
+  }
+
+  const busy = creating || deleting
+
   return (
     <section className="portal-surface">
       <div className="d-flex flex-wrap gap-3 justify-content-between align-items-start mb-3">
         <h1 className="mb-0">Appointment requests</h1>
-        <button type="button" className="btn btn-primary" onClick={() => void createDraft()} disabled={creating}>
+        <button type="button" className="btn btn-primary" onClick={() => void createDraft()} disabled={busy}>
           {creating ? 'Creating draft…' : 'New request'}
         </button>
       </div>
-      {createError && <p role="alert" className="alert alert-danger">{createError}</p>}
+      {writeError && <p role="alert" className="alert alert-danger">{writeError}</p>}
+      {missingDraft && <p role="alert" className="alert alert-warning">This draft is no longer available.</p>}
+      {notice && <p role="status" className="alert alert-success">{notice}</p>}
       {loadError && (
         <div className="alert alert-danger">
           <p role="alert">{loadError}</p>
-          <button type="button" className="btn btn-outline-secondary" disabled={creating} onClick={() => {
+          <button type="button" className="btn btn-outline-secondary" disabled={busy} onClick={() => {
             setLoadError('')
             setLoadAttempt((attempt) => attempt + 1)
           }}>Retry loading requests</button>
@@ -77,6 +118,11 @@ export function AppointmentRequestsPage() {
                   </div>
                   <span className="badge text-bg-light border">{appointmentStatus(request.status)}</span>
                 </div>
+                {request.canDeleteDraft && (
+                  <div className="mt-2">
+                    <DeleteDraftAction key={request.updatedAt} busy={busy} onDelete={() => deleteDraft(request)} />
+                  </div>
+                )}
               </li>
             )
           })}

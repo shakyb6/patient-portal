@@ -15,15 +15,20 @@ import com.patientportal.presentation.dto.response.PatientAppointmentResponses;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.ServletRequestBindingException;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.util.UriComponentsBuilder;
 
+import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 
 @RestController
@@ -73,6 +78,19 @@ public class PatientAppointmentController {
     public AppointmentResponse submitRequest(
             @AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id) {
         return responses.detail(service.submitRequest(user, id));
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteDraft(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
+                                            @RequestParam String expectedUpdatedAt) throws ServletRequestBindingException {
+        LocalDateTime revision;
+        try {
+            revision = LocalDateTime.parse(expectedUpdatedAt);
+        } catch (DateTimeParseException failure) {
+            throw new ServletRequestBindingException("Invalid appointment revision", failure);
+        }
+        service.deleteDraft(user, id, revision);
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/{id}/reopen")

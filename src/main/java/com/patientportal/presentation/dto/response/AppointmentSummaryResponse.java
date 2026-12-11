@@ -1,6 +1,7 @@
 package com.patientportal.presentation.dto.response;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.patientportal.domain.appointment.model.Appointment;
 import com.patientportal.domain.appointment.model.AppointmentStatus;
 import com.patientportal.domain.appointment.model.AppointmentProposal;
 import com.patientportal.domain.appointment.model.AppointmentSummary;
@@ -14,6 +15,7 @@ import java.util.function.Function;
 public record AppointmentSummaryResponse(
         String appointmentId, String requestReference, VisitType visitType, AppointmentStatus status,
         LocalDateTime createdAt, LocalDateTime updatedAt, LocalDateTime submittedAt,
+        boolean canDeleteDraft,
         @JsonInclude(JsonInclude.Include.NON_NULL) PatientProposal proposal,
         @JsonInclude(JsonInclude.Include.NON_NULL) ConfirmedBooking booking
 ) {
@@ -28,6 +30,7 @@ public record AppointmentSummaryResponse(
         PatientProposal slot = proposalVisible || booked ? slotMapper.apply(summary.proposal()) : null;
         return new AppointmentSummaryResponse(summary.appointmentId(), summary.requestReference(), summary.visitType(),
                 summary.status(), summary.createdAt(), summary.updatedAt(), summary.submittedAt(),
+                Appointment.canDeleteDraft(summary.status(), summary.submittedAt(), summary.requestReference()),
                 proposalVisible ? slot : null,
                 !booked ? null
                         : new ConfirmedBooking(summary.appointmentNumber(), summary.confirmedAt(), slot));

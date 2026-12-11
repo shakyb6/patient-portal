@@ -1,5 +1,6 @@
 package com.patientportal.application.appointment;
 
+import com.patientportal.domain.appointment.exception.AppointmentStatusConflictException;
 import com.patientportal.application.appointment.command.UpdateAppointmentDraftCommand;
 import com.patientportal.application.appointment.exception.AppointmentAccessDeniedException;
 import com.patientportal.application.appointment.exception.AppointmentNotFoundException;
@@ -123,6 +124,16 @@ public class AppointmentRequestService {
                 .sorted(Comparator.comparing(AppointmentSummary::updatedAt).reversed()
                         .thenComparing(AppointmentSummary::appointmentId))
                 .toList();
+    }
+
+    @Transactional
+    public void deleteDraft(AuthenticatedUser user, String appointmentId, LocalDateTime expectedUpdatedAt) {
+        Appointment appointment = findOwnedForMutation(user, appointmentId);
+        AppointmentBookingService.requireCurrent(appointment, expectedUpdatedAt);
+        if (!appointment.canDeleteDraft()) {
+            throw new AppointmentStatusConflictException("Only never-submitted drafts can be deleted");
+        }
+        appointmentRepository.deleteDraft(appointment);
     }
 
     @Transactional

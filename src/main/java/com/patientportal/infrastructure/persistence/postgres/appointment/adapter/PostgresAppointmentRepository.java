@@ -1,5 +1,6 @@
 package com.patientportal.infrastructure.persistence.postgres.appointment.adapter;
 
+import com.patientportal.domain.appointment.exception.AppointmentStatusConflictException;
 import com.patientportal.domain.appointment.model.Appointment;
 import com.patientportal.domain.appointment.model.AppointmentState;
 import com.patientportal.domain.appointment.model.AppointmentStatus;
@@ -54,6 +55,15 @@ public class PostgresAppointmentRepository implements AppointmentRepository {
         AppointmentJpaEntity entity = new AppointmentJpaEntity(state.appointmentId(), state.patientId());
         mapper.updateEntity(state, entity);
         jpaRepository.save(entity);
+    }
+
+    @Override
+    @Transactional
+    public void deleteDraft(Appointment appointment) {
+        // The ownership and revision check has already loaded this version in the same transaction.
+        AppointmentJpaEntity entity = jpaRepository.findById(appointment.getAppointmentId())
+                .orElseThrow(() -> new AppointmentStatusConflictException("Appointment was updated by another request"));
+        entityManager.remove(entity);
     }
 
     @Override

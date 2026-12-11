@@ -131,6 +131,7 @@ import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.doAnswer;
@@ -142,6 +143,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -178,7 +180,7 @@ class PatientAppointmentApiTest {
     private AppointmentReminderJob reminderJob;
     @Autowired
     private StaffRepository staff;
-    @Autowired
+    @MockitoSpyBean
     private AppointmentRepository appointments;
     @Autowired
     private SlotGenerationService slots;
@@ -1180,8 +1182,12 @@ class PatientAppointmentApiTest {
         for (String search : List.of(booking.getAppointmentId(), booking.getRequestReference(), booking.getAppointmentNumber())) {
             mvc.perform(bearer(get(staffPath).param("q", " " + search + " "), office)).andExpect(status().isOk())
                     .andExpect(jsonPath("$.totalItems").value(1))
-                    .andExpect(jsonPath("$.items[0].booking.appointmentNumber").value(booking.getAppointmentNumber()));
+                    .andExpect(jsonPath("$.items[0].booking.appointmentNumber").value(booking.getAppointmentNumber()))
+                    .andExpect(jsonPath("$.items[0].booking.slot.facilityName").value("Synthetic booking clinic"));
         }
+        mvc.perform(bearer(get(staffPath + "/" + booking.getAppointmentId()), admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.appointment.booking.slot.nurseName").value("Synthetic clinician"))
+                .andExpect(jsonPath("$.appointment.booking.slot.roomName").value("Synthetic booking room"));
         mvc.perform(bearer(get(staffPath).param("q", booking.getAppointmentNumber()).param("visitType", "PROCEDURE"), office))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty())
                 .andExpect(jsonPath("$.totalItems").value(0));
@@ -1423,6 +1429,167 @@ class PatientAppointmentApiTest {
         return bearer(post(staffTriagePath(appointment) + "/retry"), token)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"expectedUpdatedAt\":\"" + appointment.getUpdatedAt() + "\"}");
+    }
+
+    @Test
+    void deletesOnlyTheOwnedDraftAndItsCollectionsUsingTheExactRevision() throws Exception {
+        String patient = UUID.randomUUID().toString();
+        String owner = patientToken(patient);
+        String other = patientToken();
+        String office = staffToken(UserRole.OFFICE_STAFF);
+        String id = UUID.randomUUID().toString();
+        var revision = BOOKING_NOW.withNano(123456789);
+        var draft = Appointment.createDraft(id, patient, revision);
+        draft.updateDraft(null, new com.patientportal.domain.appointment.model.ClinicalContext(
+                null, null, List.of("Synthetic condition"), null, List.of("Synthetic medication"), List.of("Synthetic allergy")),
+                null, null, null, revision);
+        appointments.save(draft);
+        String path = APPOINTMENTS + "/" + id;
+        String retained = createDraft(owner);
+        assertThat(chronicConditionRows(id)).isEqualTo(1);
+
+        mvc.perform(bearer(get(path), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.canDeleteDraft").value(true));
+        mvc.perform(delete(path).param("expectedUpdatedAt", revision.toString())).andExpect(status().isUnauthorized());
+        mvc.perform(draftDeletion(path, "invalid", revision)).andExpect(status().isUnauthorized());
+        mvc.perform(draftDeletion(path, office, revision)).andExpect(status().isForbidden());
+        expectNotFound(draftDeletion(path, other, revision));
+        mvc.perform(bearer(delete(path), owner)).andExpect(status().isBadRequest());
+        mvc.perform(bearer(delete(path).param("expectedUpdatedAt", "invalid"), owner)).andExpect(status().isBadRequest());
+        mvc.perform(draftDeletion(path, owner, revision.minusNanos(1))).andExpect(status().isConflict());
+        mvc.perform(draftDeletion(path, owner, revision)).andExpect(status().isNoContent());
+
+        expectNotFound(draftDeletion(path, owner, revision));
+        expectNotFound(bearer(get(path), owner));
+        mvc.perform(bearer(get(APPOINTMENTS), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].appointmentId", contains(appointmentId(retained))))
+                .andExpect(jsonPath("$[0].canDeleteDraft").value(true));
+        assertThat(chronicConditionRows(id)).isZero();
+    }
+
+    @Test
+    void submittedHistoryRemainsProtectedAfterReopeningToDraft() throws Exception {
+        String owner = patientToken();
+        String path = createDraft(owner);
+        mvc.perform(bearer(post(path + "/submit"), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("INVALID"))
+                .andExpect(jsonPath("$.canDeleteDraft").value(false));
+        var submitted = appointments.findById(appointmentId(path)).orElseThrow();
+        mvc.perform(draftDeletion(path, owner, submitted.getUpdatedAt())).andExpect(status().isConflict());
+        mvc.perform(bearer(post(path + "/reopen"), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DRAFT"))
+                .andExpect(jsonPath("$.canDeleteDraft").value(false));
+        var reopened = stored(submitted);
+        mvc.perform(draftDeletion(path, owner, reopened.getUpdatedAt())).andExpect(status().isConflict());
+        mvc.perform(bearer(get(APPOINTMENTS), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].requestReference").value(submitted.getRequestReference()))
+                .andExpect(jsonPath("$[0].canDeleteDraft").value(false));
+        assertThat(stored(submitted).getSubmittedAt()).isEqualTo(submitted.getSubmittedAt());
+    }
+
+    @Test
+    void databaseRejectionRollsBackDraftAndCollectionRemoval() throws Exception {
+        String owner = patientToken();
+        String path = createDraft(owner);
+        String id = appointmentId(path);
+        mvc.perform(draftUpdate(path, owner, """
+                {"clinicalContext":{"chronicConditions":["Synthetic condition"]}}
+                """)).andExpect(status().isOk());
+        var before = appointments.findById(id).orElseThrow();
+        var transaction = new TransactionTemplate(transactionManager);
+        assertThatThrownBy(() -> transaction.executeWithoutResult(ignored -> {
+            entityManager.createNativeQuery("""
+                    create table {h-schema}test_draft_delete_hold (
+                        id varchar(255) constraint test_draft_delete_fk references {h-schema}appointments(appointment_id)
+                    )
+                    """).executeUpdate();
+            entityManager.createNativeQuery("insert into {h-schema}test_draft_delete_hold (id) values (:id)")
+                    .setParameter("id", id).executeUpdate();
+            try {
+                mvc.perform(draftDeletion(path, owner, before.getUpdatedAt())).andExpect(status().isNoContent());
+            } catch (Exception failure) {
+                throw new AssertionError(failure);
+            }
+        })).isInstanceOf(DataIntegrityViolationException.class).hasStackTraceContaining("test_draft_delete_fk");
+        assertThat(stored(before).snapshot()).isEqualTo(before.snapshot());
+        assertThat(chronicConditionRows(id)).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"delete,true", "edit,true", "edit,false", "submit,true", "submit,false"})
+    void concurrentDraftChangesCannotEraseHistoryOrRecreateDeletedRequests(String competingAction, boolean deleteWins)
+            throws Exception {
+        String owner = patientToken();
+        String path = createDraft(owner);
+        String id = appointmentId(path);
+        mvc.perform(draftUpdate(path, owner, validDraft())).andExpect(status().isOk());
+        var draft = appointments.findById(id).orElseThrow();
+        var beforeWrite = new CyclicBarrier(2);
+        var winnerFinished = new CountDownLatch(1);
+        var adapter = AopTestUtils.<AppointmentRepository>getUltimateTargetObject(appointments);
+        doAnswer(invocation -> {
+            beforeWrite.await(10, TimeUnit.SECONDS);
+            if (!deleteWins) assertThat(winnerFinished.await(10, TimeUnit.SECONDS)).isTrue();
+            return invocation.callRealMethod();
+        }).when(adapter).deleteDraft(argThat(appointment -> appointment.getAppointmentId().equals(id)));
+        if (!competingAction.equals("delete")) {
+            doAnswer(invocation -> {
+                beforeWrite.await(10, TimeUnit.SECONDS);
+                if (deleteWins) assertThat(winnerFinished.await(10, TimeUnit.SECONDS)).isTrue();
+                return invocation.callRealMethod();
+            }).when(adapter).save(argThat(appointment -> appointment.getAppointmentId().equals(id)));
+        }
+
+        var otherRequest = switch (competingAction) {
+            case "edit" -> draftUpdate(path, owner, "{\"intake\":{\"reasonForVisit\":\"Concurrent edit\"}}");
+            case "submit" -> bearer(post(path + "/submit"), owner);
+            default -> draftDeletion(path, owner, draft.getUpdatedAt());
+        };
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var deleting = executor.submit(() -> {
+                try {
+                    return mvc.perform(draftDeletion(path, owner, draft.getUpdatedAt())).andReturn().getResponse().getStatus();
+                } finally {
+                    if (deleteWins) winnerFinished.countDown();
+                }
+            });
+            var other = executor.submit(() -> {
+                try {
+                    return mvc.perform(otherRequest).andReturn().getResponse().getStatus();
+                } finally {
+                    if (!deleteWins) winnerFinished.countDown();
+                }
+            });
+            int deleteStatus = deleting.get(15, TimeUnit.SECONDS);
+            int otherStatus = other.get(15, TimeUnit.SECONDS);
+            if (competingAction.equals("delete")) {
+                assertThat(List.of(deleteStatus, otherStatus)).containsExactlyInAnyOrder(204, 409);
+            } else {
+                assertThat(deleteStatus).isEqualTo(deleteWins ? 204 : 409);
+                assertThat(otherStatus).isEqualTo(deleteWins ? 409 : 200);
+            }
+        }
+        if (deleteWins) {
+            assertThat(appointments.findById(id)).isEmpty();
+            assertThat(assessments.findByAppointmentId(id)).isEmpty();
+        } else if (competingAction.equals("submit")) {
+            assertThat(stored(draft).getSubmittedAt()).isNotNull();
+            assertThat(assessments.findByAppointmentId(id)).hasSize(1);
+        } else {
+            assertThat(stored(draft).getIntake().reasonForVisit()).isEqualTo("Concurrent edit");
+        }
+        assertThat(chronicConditionRows(id)).isZero();
+    }
+
+    private long chronicConditionRows(String id) {
+        return new TransactionTemplate(transactionManager).execute(ignored ->
+                ((Number) entityManager.createNativeQuery("""
+                        select count(*) from {h-schema}appointment_chronic_conditions where appointment_id = :id
+                        """).setParameter("id", id).getSingleResult()).longValue());
+    }
+
+    private static MockHttpServletRequestBuilder draftDeletion(String path, String token, LocalDateTime revision) {
+        return bearer(delete(path).param("expectedUpdatedAt", revision.toString()), token);
     }
 
     private Appointment confirm(Appointment appointment, String owner) throws Exception {

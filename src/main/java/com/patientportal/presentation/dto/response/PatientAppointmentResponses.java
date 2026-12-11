@@ -48,6 +48,10 @@ public class PatientAppointmentResponses {
         return appointments.stream().map(appointment -> AppointmentSummaryResponse.from(appointment, slots)).toList();
     }
 
+    public StaffAppointmentResponse staffDetail(Appointment appointment) {
+        return StaffAppointmentResponse.from(appointment, slotMapper());
+    }
+
     private Function<AppointmentProposal, PatientProposal> slotMapper() {
         Map<String, Optional<String>> facilityNames = new HashMap<>();
         Map<String, Optional<String>> staffNames = new HashMap<>();

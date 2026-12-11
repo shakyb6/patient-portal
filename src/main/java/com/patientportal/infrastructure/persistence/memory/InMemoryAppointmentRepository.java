@@ -1,5 +1,6 @@
 package com.patientportal.infrastructure.persistence.memory;
 
+import com.patientportal.domain.appointment.exception.AppointmentStatusConflictException;
 import com.patientportal.domain.appointment.model.Appointment;
 import com.patientportal.domain.appointment.model.AppointmentStatus;
 import com.patientportal.domain.appointment.model.AppointmentSummary;
@@ -73,6 +74,13 @@ public class InMemoryAppointmentRepository
                 appointment.getAppointmentId(),
                 appointment
         );
+    }
+
+    @Override
+    public void deleteDraft(Appointment appointment) {
+        if (!appointments.remove(appointment.getAppointmentId(), appointment)) {
+            throw new AppointmentStatusConflictException("Appointment was updated by another request");
+        }
     }
 
     @Override

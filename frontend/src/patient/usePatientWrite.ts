@@ -13,7 +13,7 @@ export function usePatientWrite() {
     return () => scope.abort()
   }, [])
 
-  async function write<T>(save: () => Promise<T>, onSaved: (data: T) => void) {
+  async function write<T>(save: () => Promise<T>, onSaved: (data: T) => void, onFailure?: (error: unknown) => void) {
     const scope = active.current
     if (!scope || scope.signal.aborted || writing.current) return
     writing.current = true
@@ -23,7 +23,10 @@ export function usePatientWrite() {
       const data = await save()
       if (!scope.signal.aborted) onSaved(data)
     } catch (error) {
-      if (!scope.signal.aborted) setError(patientResourceError(error))
+      if (!scope.signal.aborted) {
+        setError(patientResourceError(error))
+        onFailure?.(error)
+      }
     } finally {
       writing.current = false
       if (!scope.signal.aborted) setPending(false)

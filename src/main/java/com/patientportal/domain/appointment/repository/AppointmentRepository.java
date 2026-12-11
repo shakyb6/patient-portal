@@ -14,6 +14,8 @@ public interface AppointmentRepository {
 
     void save(Appointment appointment);
 
+    void deleteDraft(Appointment appointment);
+
     Optional<Appointment> findById(String appointmentId);
 
     // Reload the appointment after acquiring booking locks in the current transaction.

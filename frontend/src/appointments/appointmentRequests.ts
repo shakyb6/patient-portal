@@ -82,6 +82,7 @@ interface RequestState {
   requestReference: string | null
   status: string
   updatedAt: string
+  canDeleteDraft: boolean
   proposal?: AppointmentSlot
   booking?: { appointmentNumber: string; confirmedAt: string; slot: AppointmentSlot }
 }
@@ -124,6 +125,11 @@ export const appointmentRequests = {
   },
   async save(id: string, draft: DraftFields) {
     return (await api.put<AppointmentRequest>(`${endpoint}/${encodeURIComponent(id)}`, draft)).data
+  },
+  async deleteDraft(request: Pick<RequestState, 'appointmentId' | 'updatedAt'>, signal: AbortSignal) {
+    await api.delete(appointmentPath(request.appointmentId), {
+      params: { expectedUpdatedAt: request.updatedAt }, signal,
+    })
   },
   async changeStatus(id: string, action: 'submit' | 'reopen') {
     return (await api.post<AppointmentRequest>(`${endpoint}/${encodeURIComponent(id)}/${action}`)).data

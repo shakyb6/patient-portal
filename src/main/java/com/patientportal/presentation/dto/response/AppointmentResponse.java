@@ -17,6 +17,7 @@ public record AppointmentResponse(
         LocalDateTime createdAt,
         LocalDateTime updatedAt,
         LocalDateTime submittedAt,
+        boolean canDeleteDraft,
         AppointmentDraftFields.Intake intake,
         AppointmentDraftFields.Clinical clinicalContext,
         AppointmentDraftFields.Preferences preferences,
@@ -45,7 +46,7 @@ public record AppointmentResponse(
         PatientProposal slot = proposalVisible || booked ? slotMapper.apply(appointment.getProposal()) : null;
         return new AppointmentResponse(
                 appointment.getAppointmentId(), appointment.getStatus(), appointment.getRequestReference(),
-                appointment.getCreatedAt(), appointment.getUpdatedAt(), appointment.getSubmittedAt(),
+                appointment.getCreatedAt(), appointment.getUpdatedAt(), appointment.getSubmittedAt(), appointment.canDeleteDraft(),
                 draft.intake(), draft.clinicalContext(), draft.preferences(), draft.resourceRequirements(),
                 draft.triageConsent(), errors, proposalVisible ? slot : null,
                 booked ? new ConfirmedBooking(appointment.getAppointmentNumber(), appointment.getConfirmedAt(), slot) : null,

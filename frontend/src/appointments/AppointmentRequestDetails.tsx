@@ -80,7 +80,11 @@ export function ProposalOptions({ request, busy, respond }: {
   return null
 }
 
-export function BookingDetails({ request, originalId }: { request: AppointmentRequest; originalId?: string }) {
+export function BookingDetails({ request, originalId, detailPath = appointmentPath }: {
+  request: Pick<AppointmentRequest, 'booking' | 'lifecycle'>
+  originalId?: string
+  detailPath?: (id: string) => string
+}) {
   if (!request.booking) return null
   const { booking, lifecycle } = request
   const dates = [
@@ -111,10 +115,10 @@ export function BookingDetails({ request, originalId }: { request: AppointmentRe
         )}
       </dl>
       {lifecycle?.replacementAppointmentId && (
-        <Link to={appointmentPath(lifecycle.replacementAppointmentId)}>View replacement appointment</Link>
+        <Link to={detailPath(lifecycle.replacementAppointmentId)}>View replacement appointment</Link>
       )}
       {originalId && (
-        <Link className="d-block" to={appointmentPath(originalId)} state={{ bookingView: 'history' }}>View original appointment</Link>
+        <Link className="d-block" to={detailPath(originalId)} state={{ bookingView: 'history' }}>View original appointment</Link>
       )}
     </section>
   )

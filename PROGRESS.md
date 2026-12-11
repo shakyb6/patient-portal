@@ -3,6 +3,25 @@
 
 # Patient Portal Progress
 
+## Administrator dashboard and reminder settings verified on 2026-12-11
+
+- Added an admin-only Bootstrap dashboard at `/admin` with the saved reminder lead time or an unset state and a link to the existing staff appointment dashboard. Saving uses the existing API and accepts whole numbers from 1 through 90 calendar days.
+- The form keeps the saved configuration visible during edits and blocks repeat submissions while saving. After an uncertain save, it reads the current setting before allowing another write. [CURRENT_TASK.md](CURRENT_TASK.md)
+- Frontend lint and build passed, along with all 32 targeted Maven reminder, records, and JWT tests. Headless Edge checks through Vite and Spring Boot with disposable PostgreSQL verified unset and saved configurations, both boundaries, invalid input, a lost response and retry, admin-only access, staff monitoring navigation, and keyboard and responsive layouts.
+
+## Staff dashboard and workflows verified on 2026-12-11
+
+- Added interactive status cards, a recent appointment list, exact identifier search, and paginated status and visit-type filters. Staff appointment responses reuse the existing lookup for assigned facility, clinician, and room names. Office staff and administrators can open appointment details through the shared portal layout.
+- Added triage assessments and ordered audit history, pending triage retry, and confirmed booking attendance actions. Appointment writes send the exact displayed revision and refresh saved data after a conflict. The office staff insurance queue supports one verification or rejection with a patient-facing reason. A competing decision reloads the saved result and removes the item from the pending list on return.
+- Frontend lint and build passed. All 131 targeted Maven appointment, records, and JWT tests passed, including resource names in staff list and detail responses. Headless Edge checks through Vite, Spring Boot, and disposable PostgreSQL 18.6 verified role restrictions, dashboard filtering and pagination, protected links, resource names, attendance timing, stale and successful triage retry, a simulated still-pending retry, insurance concurrency, keyboard focus, and responsive layouts. [CURRENT_TASK.md](CURRENT_TASK.md)
+
+## Patient draft deletion verified on 2026-12-11
+
+- Patients can delete never-submitted drafts from the request list or detail page after confirming. The list refreshes after deletion, and the dashboard fetches fresh pending counts on return. Submitted requests retain their history even when reopened as drafts.
+- The owner-only API checks the exact saved revision and removes the draft and owned collection rows in one PostgreSQL transaction. Tests verified rollback and races against another delete, a draft edit, and submission.
+- Frontend lint and build passed. Headless Edge verified confirmation and cancellation, a pending delete, stale-revision recovery, dashboard count refresh, and protection of reopened drafts. [CURRENT_TASK.md](CURRENT_TASK.md)
+- All 64 focused tests and all 444 Maven tests passed using disposable PostgreSQL 18.6, with zero failures, errors, or skips.
+
 ## Optional doctor and facility selection verified on 2026-12-11
 
 - Patients can choose an active doctor or facility, or leave either preference open. The existing IDs and scheduling priorities apply. Nurses and rooms are assigned automatically. The picker preserves saved values when a catalog cannot load and leaves the existing time controls and saved time precision intact.

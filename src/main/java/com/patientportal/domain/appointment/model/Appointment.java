@@ -750,6 +750,14 @@ public class Appointment {
         this.updatedAt = currentTime;
     }
 
+    public boolean canDeleteDraft() {
+        return canDeleteDraft(status, submittedAt, requestReference);
+    }
+
+    public static boolean canDeleteDraft(AppointmentStatus status, LocalDateTime submittedAt, String requestReference) {
+        return status == AppointmentStatus.DRAFT && submittedAt == null && requestReference == null;
+    }
+
     public boolean isTerminal() {
         return status.isTerminal();
     }

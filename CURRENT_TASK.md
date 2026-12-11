@@ -1,36 +1,31 @@
-# Optional Doctor and Facility Selection
+# Frontend milestone 6 — Administrator dashboard and reminder settings
 
 **Status** — Implemented and verified on 2026-12-11.
 
 ## Objective
 
-Let patients choose optional doctor and facility preferences when editing an appointment request. Show active doctors as `Name — Specialization`. Show the names of assigned resources in proposals and booking details. Reuse `preferredDoctorId`, `preferredFacilityId`, and the existing scheduling rules. [SPECIFICATION.md](SPECIFICATION.md#7-appointment-request-apt) · [PROGRESS.md](PROGRESS.md)
+Replace the administrator landing placeholder at `/admin` with a responsive dashboard for the shared patient reminder setting. Give administrators a direct link to the existing staff appointment dashboard at `/staff`. Reuse staff sign-in, the portal layout, the Axios client, and Bootstrap cards, forms, and feedback components. [Specification §12–§13](SPECIFICATION.md) · [Verified backend and frontend baseline](PROGRESS.md)
 
-## Verified baseline before implementation
+## Administrator dashboard
 
-- `Staff`, `StaffJpaEntity`, and `StaffMapper` currently have no specialization field. `StaffRepository.findActiveByType(StaffType.DOCTOR)` already returns active doctors through the PostgreSQL adapter.
-- The patient draft DTO, PostgreSQL appointment mapping, and React draft state already carry `preferences.preferredDoctorId` and `preferences.preferredFacilityId`. `AppointmentDraftForm` has neither picker. `FacilityRepository.findActive()` already returns active facilities.
-- `SlotGenerationService` already ranks suitable proposals by facility and doctor preference and can return alternatives. Consultations, follow-ups, and procedures use doctors. The system assigns nurses, rooms, and all other required resources according to the existing visit and availability rules.
-- The stored proposal already contains the assigned facility, room, doctor, and nurse IDs as applicable. The patient slot DTO exposes the facility, doctor, and nurse IDs, and the current UI displays those IDs. Booking details reuse the same slot DTO.
+- **Reminder settings.** Load the current configuration on entry. Show **Not configured** when the API returns null. Otherwise show the saved number of calendar days before a booking and prefill the edit field. Keep the saved value visible while the administrator edits.
+- **Edit reminder lead time.** Use one numeric field with a visible label, instructions, and a **Save reminder settings** button. Accept whole numbers from **1 to 90** inclusive. Give readable feedback for an empty field, fractional value, or value outside that range. Send a numeric `daysBefore` after validation.
+- **Save and recovery.** Disable repeat saves while a write is pending. Update the displayed configuration from the successful response and confirm the save. On a load failure, show Retry. After an uncertain write outcome, reload the current setting before offering another save.
+- **Appointment monitoring.** Add a link to `/staff` for the existing dashboard, filters, and appointment details. Keep the current appointment roles and office-staff-only insurance access.
+- **Access.** Use the existing `ADMIN` guard for the dashboard and settings form. Signed-out visits to `/admin` use staff sign-in and restore the route for authorized administrators. Reuse the current 401 session handling, and show access denied for insufficient permissions. The server remains the authority for role checks and validation.
 
-## Implementation
+## Existing API contract
 
-1. **Specialization.** Store optional specialization text on the existing `Staff` model and a nullable PostgreSQL column. Treat blank values as absent. The dev initializer supplies synthetic specializations for new demo doctors and fills missing values only for existing doctors with matching fixture IDs, emails, and staff types.
-2. **Patient doctor list.** Add `GET /api/patient/doctors` behind the current JWT patient authorization and holder verification. Reuse `findActiveByType(DOCTOR)` in a small read-only application service. Return only `doctorId`, `fullName`, and nullable `specialization` in a dedicated DTO. Sort by name, then ID. Return an empty array when there are no active doctors.
-3. **Patient facility list.** Add `GET /api/patient/facilities` under the same JWT and patient-holder checks. Reuse `FacilityRepository.findActive()` in the read-only catalog service. Return only `facilityId` and `name`, sorted by name and then ID. Return an empty array when there are no active facilities.
-4. **Draft pickers.** Extend the existing appointment draft form and Axios client. Offer a facility picker for all visit types, with `Any available facility` as the unset choice. Offer the doctor picker for visits that use a doctor. Display `Name — Specialization`, with `Specialization not listed` for missing values, and offer `Any available doctor`. Each picker writes or clears only its existing preference ID through the normal draft update. Explain that selections are preferences and the proposal depends on availability. The system continues to assign nurses and rooms automatically.
-5. **Existing drafts and request handling.** Restore saved selections by ID. If a saved resource is absent from a successfully loaded list, show that preference as unavailable and let the patient clear or replace it. Preserve the saved IDs and unrelated draft fields when a list fails to load or the doctor picker is hidden. Allow saving without the catalog and offer retry for failed reads.
-6. **Assigned resource names.** Add optional `facilityName`, `doctorName`, `nurseName`, and `roomName` to the existing patient proposal and booking slot responses. Resolve names from the actual assigned IDs through the existing Facility, Staff, and Room repositories after the appointment ownership check. Use ID lookups for historical bookings so inactive resources still display their names when available. Reuse enrichment for patient detail and summaries that include slots, and resolve repeated IDs once per response. Keep existing IDs and stored proposal data intact. The frontend displays returned names on proposal and booking details, including reschedule comparisons. If a name cannot be resolved, use the known resource reference or a neutral fallback, and omit resources that were never assigned.
+| Endpoint | Request and result |
+| --- | --- |
+| `GET /api/admin/reminder-settings` | Returns `{ "daysBefore": null }` before setup or the saved integer. |
+| `PUT /api/admin/reminder-settings` | Accepts `{ "daysBefore": 7 }` for example, and returns the saved value. The server rejects missing, fractional, and out-of-range values with HTTP 400. Both methods require an authenticated administrator. |
 
-Use the existing aggregates and scheduling logic. Specialization is display information. Specialty matching, specialization filters, clinician management endpoints, and patient selection of nurses or rooms are outside this task.
+The setting applies to eligible confirmed bookings and is used by the existing hourly scheduler on its next run. Reuse the existing endpoints, reminder behavior, and staff monitoring screens.
 
 ## Acceptance criteria
 
-- [x] PostgreSQL reads null and populated specializations. The dev seed fills only matching demo rows with missing values and preserves custom specializations and inactive status.
-- [x] The catalogs use active resource queries and stable ordering. JWT tests verify HTTP 401 and 403, and API tests cover empty doctor options and the response fields.
-- [x] Browser checks verify saved and unavailable selections, independent clearing, failed catalog retry, hidden doctor preferences, and exact preservation of stored time values.
-- [x] Existing scheduling, booking, and availability tests pass. A browser booking exercises automatic nurse and room assignment.
-- [x] API and browser checks verify assigned resource names in owned proposals and bookings. A focused API rerun verifies names on inactive assignments and cross-patient denial. Reschedule comparisons use the same slot display.
-- [x] Frontend lint and build passed. The full Maven suite passed 436 tests with zero failures, errors, or skips using disposable PostgreSQL 18.6. [PROGRESS.md](PROGRESS.md)
-
-The existing time preset and custom time controls retain their behavior. [AGENTS.md](AGENTS.md)
+- [x] With a synthetic administrator account, verify the unset state, a valid save, the updated display, and persistence on reload. Check the inclusive boundaries of 1 and 90 days.
+- [x] Verify blank, fractional, and out-of-range values produce useful feedback and preserve the saved configuration. Verify repeat saves are blocked and load or uncertain save failures allow a safe retry.
+- [x] Verify administrator sign-in and deep linking, access to staff appointment monitoring, and denial of settings access for office staff and patients. Confirm the administrator link does not grant insurance review.
+- [x] Verify keyboard navigation and narrow and desktop layouts. Run frontend lint and build, the relevant Maven reminder settings and JWT tests, and browser checks with synthetic accounts. Update `PROGRESS.md` after verification.
