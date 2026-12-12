@@ -3,6 +3,7 @@ package com.patientportal.presentation.controller;
 import com.patientportal.application.appointment.AppointmentBookingService;
 import com.patientportal.application.appointment.AppointmentLifecycleService;
 import com.patientportal.application.appointment.AppointmentRequestService;
+import com.patientportal.application.appointment.CandidateRetries;
 import com.patientportal.application.identity.AuthenticatedUser;
 import com.patientportal.domain.appointment.exception.AppointmentStatusConflictException;
 import com.patientportal.presentation.dto.AppointmentDraftFields;
@@ -77,7 +78,7 @@ public class PatientAppointmentController {
     @PostMapping("/{id}/submit")
     public AppointmentResponse submitRequest(
             @AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id) {
-        return responses.detail(service.submitRequest(user, id));
+        return responses.detail(CandidateRetries.run(() -> service.submitRequest(user, id)));
     }
 
     @DeleteMapping("/{id}")
@@ -113,7 +114,8 @@ public class PatientAppointmentController {
             @AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
             @Valid @RequestBody ProposalAction action
     ) {
-        return responses.detail(booking.reject(user, id, action.expectedUpdatedAt()));
+        return booking.reject(user, id, action.expectedUpdatedAt()).map(responses::detail)
+                .orElseThrow(() -> new AppointmentStatusConflictException("Appointment proposal has expired"));
     }
 
     @PostMapping("/{id}/proposal/alternative")
@@ -121,7 +123,7 @@ public class PatientAppointmentController {
             @AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
             @Valid @RequestBody ProposalAction action
     ) {
-        return responses.detail(booking.alternative(user, id, action.expectedUpdatedAt()));
+        return responses.detail(CandidateRetries.run(() -> booking.alternative(user, id, action.expectedUpdatedAt())));
     }
 
     @PostMapping("/{id}/cancel")
@@ -133,8 +135,10 @@ public class PatientAppointmentController {
     @PostMapping("/{id}/reschedule")
     public AppointmentResponse reschedule(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
                                           @Valid @RequestBody RescheduleAppointmentRequest request) {
-        return responses.detail(lifecycle.reschedule(user, id, request.expectedUpdatedAt(),
-                request.replacementAppointmentId(), request.replacementExpectedUpdatedAt()), id);
+        return lifecycle.reschedule(user, id, request.expectedUpdatedAt(),
+                        request.replacementAppointmentId(), request.replacementExpectedUpdatedAt())
+                .map(replacement -> responses.detail(replacement, id))
+                .orElseThrow(() -> new AppointmentStatusConflictException("The replacement proposal has expired"));
     }
 
     @GetMapping("/upcoming")

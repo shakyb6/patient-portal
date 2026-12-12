@@ -76,7 +76,9 @@ public final class AppointmentJpaValues {
             @Column(name = "proposed_doctor_id") String doctorId,
             @Column(name = "proposed_nurse_id") String nurseId,
             @Column(name = "proposed_room_id") String roomId,
-            @Column(name = "proposed_facility_id") String facilityId
+            @Column(name = "proposed_facility_id") String facilityId,
+            @Column(name = "proposal_hold_id") String holdId,
+            @Column(name = "proposal_hold_expires_at") java.time.Instant holdExpiresAt
     ) {
     }
 

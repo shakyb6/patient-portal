@@ -4,6 +4,8 @@ import com.jayway.jsonpath.JsonPath;
 import com.patientportal.application.appointment.BookingLocks;
 import com.patientportal.application.appointment.AppointmentLifecycleService;
 import com.patientportal.application.notification.AppointmentReminderService;
+import com.patientportal.application.appointment.ProposalHolds;
+import com.patientportal.infrastructure.scheduling.ProposalHoldExpiryJob;
 import com.patientportal.application.appointment.StaffAppointmentAccess;
 import com.patientportal.application.appointment.StaffAppointmentMonitoringService;
 import com.patientportal.application.appointment.AppointmentRequestService;
@@ -133,6 +135,7 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
@@ -151,7 +154,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringJUnitWebConfig(PatientAppointmentApiTest.Config.class)
-@TestPropertySource(properties = "portal.jwt.secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+@TestPropertySource(properties = {"portal.jwt.secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "portal.appointments.holds-enabled=false"})
 @EnabledIfEnvironmentVariable(named = "APPOINTMENT_TEST_JDBC_URL", matches = "jdbc:postgresql:.*")
 class PatientAppointmentApiTest {
     private static final String APPOINTMENTS = "/api/patient/appointments";
@@ -178,6 +182,10 @@ class PatientAppointmentApiTest {
     private ReminderSettingsRepository reminderSettings;
     @Autowired
     private AppointmentReminderJob reminderJob;
+    @MockitoSpyBean
+    private ProposalHolds holds;
+    @Autowired
+    private ProposalHoldExpiryJob holdExpiryJob;
     @Autowired
     private StaffRepository staff;
     @MockitoSpyBean
@@ -327,6 +335,325 @@ class PatientAppointmentApiTest {
                 .andExpect(jsonPath("$..urgencyBand").isEmpty())
                 .andExpect(jsonPath("$..auditHistory").isEmpty());
         verifyNoInteractions(engine, assessments);
+    }
+
+    @Test
+    void unansweredHoldBlocksUntilExactExpiryAndConflictCommitsTheReset() throws Exception {
+        doReturn(true).when(holds).enabled();
+        var resources = bookingResources();
+        var candidate = new AppointmentProposal(bookingSlot(10, 15), null, resources.nurseId(),
+                resources.roomId(), resources.facilityId());
+        when(slots.generate(eq(VisitType.LAB), any(), any(), any(), any(), eq(1))).thenReturn(List.of(candidate));
+        String owner = patientToken();
+        var offered = submitHeldLab(owner);
+        var proposal = offered.getProposal();
+        var room = new ResourceReference(ROOM, resources.roomId());
+        var held = reservations.findById(proposal.holdId()).orElseThrow();
+        assertThat(held.getStatus()).isEqualTo(ResourceReservationStatus.HELD);
+        assertThat(held.getExpiresAt()).isEqualTo(BOOKING_NOW.plusMinutes(30).toInstant(ZoneOffset.UTC));
+        assertThat(resourceAvailability.isAvailable(room, candidate.timeSlot())).isFalse();
+        expectNotFound(proposalAction(offered, "accept", patientToken()));
+
+        setBookingTime(BOOKING_NOW.plusMinutes(30));
+        assertThat(resourceAvailability.isAvailable(room, candidate.timeSlot())).isTrue();
+        mvc.perform(proposalAction(offered, "accept", owner)).andExpect(status().isConflict());
+        holds.expireCandidate(held);
+        assertThat(stored(offered).getStatus()).isEqualTo(AppointmentStatus.AWAITING_PROPOSAL);
+        assertThat(stored(offered).getProposal()).isNull();
+        assertThat(reservations.findById(held.getReservationId()).orElseThrow().getStatus())
+                .isEqualTo(ResourceReservationStatus.EXPIRED);
+
+        var replacement = submitHeldLab(patientToken());
+        assertThat(replacement.getProposal().timeSlot()).isEqualTo(candidate.timeSlot());
+    }
+
+    @Test
+    void acceptancePromotesInPlaceAndRejectionReleasesHeldResources() throws Exception {
+        doReturn(true).when(holds).enabled();
+        var resources = bookingResources();
+        var candidate = new AppointmentProposal(bookingSlot(10, 15), null, resources.nurseId(),
+                resources.roomId(), resources.facilityId());
+        when(slots.generate(eq(VisitType.LAB), any(), any(), any(), any(), eq(1))).thenReturn(List.of(candidate));
+        String firstOwner = patientToken();
+        var first = submitHeldLab(firstOwner);
+        mvc.perform(proposalAction(first, "reject", firstOwner)).andExpect(status().isOk());
+        assertThat(reservations.findById(first.getProposal().holdId()).orElseThrow().getStatus())
+                .isEqualTo(ResourceReservationStatus.RELEASED);
+
+        String secondOwner = patientToken();
+        var second = submitHeldLab(secondOwner);
+        var booked = confirm(second, secondOwner);
+        assertThat(booked.getReservationId()).isEqualTo(second.getProposal().holdId());
+        var reservation = reservations.findById(booked.getReservationId()).orElseThrow();
+        assertThat(reservation.getStatus()).isEqualTo(ResourceReservationStatus.RESERVED);
+        assertThat(reservation.blocks(reservation.getExpiresAt())).isTrue();
+    }
+
+    @Test
+    void expiredReplacementPreservesOriginalBookingAndCommitsExpiry() throws Exception {
+        doReturn(true).when(holds).enabled();
+        var resources = bookingResources();
+        String patient = UUID.randomUUID().toString();
+        String owner = patientToken(patient);
+        var original = confirm(offered(patient, VisitType.LAB, resources, lifecycleSlot(10, 15)), owner);
+        var candidate = new AppointmentProposal(lifecycleSlot(11, 15), null, resources.nurseId(),
+                resources.roomId(), resources.facilityId());
+        when(slots.generate(eq(VisitType.LAB), any(), any(), any(), any(), eq(1))).thenReturn(List.of(candidate));
+        var replacement = submitHeldLab(owner);
+        setBookingTime(BOOKING_NOW.plusMinutes(30));
+        mvc.perform(rescheduleAction(original, replacement, owner)).andExpect(status().isConflict());
+        assertStillBooked(original);
+        assertThat(stored(replacement).getStatus()).isEqualTo(AppointmentStatus.AWAITING_PROPOSAL);
+        assertThat(reservations.findById(replacement.getProposal().holdId()).orElseThrow().getStatus())
+                .isEqualTo(ResourceReservationStatus.EXPIRED);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void heldReplacementRescheduleRacesCancellationOrExpiryCleanup(boolean cleanup) throws Exception {
+        doReturn(true).when(holds).enabled();
+        String patient = UUID.randomUUID().toString();
+        String owner = patientToken(patient);
+        var originalResources = bookingResources();
+        var replacementResources = bookingResources();
+        var original = confirm(offered(patient, VisitType.LAB, originalResources, lifecycleSlot(10, 15)), owner);
+        var candidate = new AppointmentProposal(lifecycleSlot(11, 15), null, replacementResources.nurseId(),
+                replacementResources.roomId(), replacementResources.facilityId());
+        when(slots.generate(eq(VisitType.LAB), any(), any(), any(), any(), eq(1))).thenReturn(List.of(candidate));
+        var replacement = submitHeldLab(owner);
+        var holdId = replacement.getProposal().holdId();
+        var held = reservations.findById(holdId).orElseThrow();
+        var now = cleanup ? BOOKING_NOW.plusMinutes(30) : BOOKING_NOW.plusSeconds(1);
+        setBookingTime(now);
+
+        var beforeLocks = new CyclicBarrier(2);
+        doAnswer(invocation -> {
+            beforeLocks.await(10, TimeUnit.SECONDS);
+            return invocation.callRealMethod();
+        }).when(AopTestUtils.<BookingLocks>getUltimateTargetObject(bookingLocks)).acquire(eq(patient), any());
+
+        int rescheduleStatus;
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var rescheduling = executor.submit(() -> mvc.perform(rescheduleAction(original, replacement, owner))
+                    .andReturn().getResponse().getStatus());
+            var competing = executor.submit(() -> {
+                if (cleanup) {
+                    holds.expireCandidate(held);
+                    return 200;
+                }
+                return mvc.perform(cancelAction(original, owner)).andReturn().getResponse().getStatus();
+            });
+            rescheduleStatus = rescheduling.get(20, TimeUnit.SECONDS);
+            assertThat(List.of(rescheduleStatus, competing.get(20, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(200, 409);
+        }
+
+        var latestReplacement = stored(replacement);
+        var latestHold = reservations.findById(holdId).orElseThrow();
+        if (cleanup) {
+            assertThat(rescheduleStatus).isEqualTo(409);
+            assertStillBooked(original);
+            assertThat(latestReplacement.getStatus()).isEqualTo(AppointmentStatus.AWAITING_PROPOSAL);
+            assertThat(latestReplacement.getProposal()).isNull();
+            assertThat(latestHold.getStatus()).isEqualTo(ResourceReservationStatus.EXPIRED);
+        } else if (rescheduleStatus == 200) {
+            assertThat(stored(original).getStatus()).isEqualTo(AppointmentStatus.RESCHEDULED);
+            assertReleased(original, now);
+            assertStillBooked(latestReplacement);
+            assertThat(latestReplacement.getReservationId()).isEqualTo(holdId);
+            assertThat(latestHold.getStatus()).isEqualTo(ResourceReservationStatus.RESERVED);
+        } else {
+            assertThat(rescheduleStatus).isEqualTo(409);
+            assertThat(stored(original).getStatus()).isEqualTo(AppointmentStatus.CANCELLED);
+            assertReleased(original, now);
+            assertThat(latestReplacement.snapshot()).isEqualTo(replacement.snapshot());
+            assertThat(latestHold.getStatus()).isEqualTo(ResourceReservationStatus.HELD);
+        }
+    }
+
+    @Test
+    void expiryJobReleasesAnUnansweredHoldAtTheSlotStartCap() throws Exception {
+        doReturn(true).when(holds).enabled();
+        setBookingTime(BOOKING_NOW.withHour(9).withMinute(45));
+        var resources = bookingResources();
+        var candidate = new AppointmentProposal(bookingSlot(10, 15), null, resources.nurseId(),
+                resources.roomId(), resources.facilityId());
+        when(slots.generate(eq(VisitType.LAB), any(), any(), any(), any(), eq(1))).thenReturn(List.of(candidate));
+        var offered = submitHeldLab(patientToken());
+        var deadline = candidate.timeSlot().startTime().toInstant(ZoneOffset.UTC);
+        assertThat(offered.getProposal().holdExpiresAt()).isEqualTo(deadline);
+        var held = reservations.findById(offered.getProposal().holdId()).orElseThrow();
+        assertThat(reservations.findExpiredHolds(deadline.minusNanos(1000), 100))
+                .noneMatch(row -> row.getReservationId().equals(held.getReservationId()));
+        setBookingTime(candidate.timeSlot().startTime());
+        assertThat(reservations.findExpiredHolds(deadline, 100))
+                .anyMatch(row -> row.getReservationId().equals(held.getReservationId()));
+        holdExpiryJob.expireHolds();
+        holdExpiryJob.expireHolds();
+        assertThat(stored(offered).getStatus()).isEqualTo(AppointmentStatus.AWAITING_PROPOSAL);
+        assertThat(reservations.findById(held.getReservationId()).orElseThrow().getStatus())
+                .isEqualTo(ResourceReservationStatus.EXPIRED);
+    }
+
+    private Appointment submitHeldLab(String owner) throws Exception {
+        String path = createDraft(owner);
+        mvc.perform(draftUpdate(path, owner, validDraft().replace("\"CONSULTATION\"", "\"LAB\"")))
+                .andExpect(status().isOk());
+        mvc.perform(bearer(post(path + "/submit"), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AWAITING_PATIENT_RESPONSE"));
+        return appointments.findById(appointmentId(path)).orElseThrow();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void acceptRacingWithRejectionOrExpiryLeavesOneReservationOutcome(boolean expiry) throws Exception {
+        doReturn(true).when(holds).enabled();
+        var resources = bookingResources();
+        var candidate = new AppointmentProposal(bookingSlot(10, 15), null, resources.nurseId(),
+                resources.roomId(), resources.facilityId());
+        when(slots.generate(eq(VisitType.LAB), any(), any(), any(), any(), eq(1))).thenReturn(List.of(candidate));
+        String owner = patientToken();
+        var offered = submitHeldLab(owner);
+        var held = reservations.findById(offered.getProposal().holdId()).orElseThrow();
+        if (expiry) {
+            setBookingTime(BOOKING_NOW.plusMinutes(30));
+        }
+        var ready = new CountDownLatch(2);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var accept = executor.submit(() -> {
+                ready.countDown();
+                assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+                return mvc.perform(proposalAction(offered, "accept", owner)).andReturn().getResponse().getStatus();
+            });
+            var other = executor.submit(() -> {
+                ready.countDown();
+                assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+                if (expiry) {
+                    holds.expireCandidate(held);
+                    return 200;
+                }
+                return mvc.perform(proposalAction(offered, "reject", owner)).andReturn().getResponse().getStatus();
+            });
+            assertThat(List.of(accept.get(20, TimeUnit.SECONDS), other.get(20, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(200, 409);
+        }
+        var saved = stored(offered);
+        var reservation = reservations.findById(held.getReservationId()).orElseThrow();
+        if (expiry) {
+            assertThat(saved.getStatus()).isEqualTo(AppointmentStatus.AWAITING_PROPOSAL);
+            assertThat(reservation.getStatus()).isEqualTo(ResourceReservationStatus.EXPIRED);
+        } else if (saved.getStatus() == AppointmentStatus.CONFIRMED) {
+            assertThat(saved.getReservationId()).isEqualTo(held.getReservationId());
+            assertThat(reservation.getStatus()).isEqualTo(ResourceReservationStatus.RESERVED);
+        } else {
+            assertThat(saved.getStatus()).isEqualTo(AppointmentStatus.PROPOSAL_REJECTED);
+            assertThat(reservation.getStatus()).isEqualTo(ResourceReservationStatus.RELEASED);
+        }
+    }
+
+    @Test
+    void rollingBackAcceptanceRestoresHoldAppointmentAndAlertTogether() throws Exception {
+        doReturn(true).when(holds).enabled();
+        var resources = bookingResources();
+        var candidate = new AppointmentProposal(bookingSlot(10, 15), null, resources.nurseId(),
+                resources.roomId(), resources.facilityId());
+        when(slots.generate(eq(VisitType.LAB), any(), any(), any(), any(), eq(1))).thenReturn(List.of(candidate));
+        String patient = UUID.randomUUID().toString();
+        String owner = patientToken(patient);
+        var offered = submitHeldLab(owner);
+        new TransactionTemplate(transactionManager).executeWithoutResult(transaction -> {
+            try {
+                mvc.perform(proposalAction(offered, "accept", owner)).andExpect(status().isOk());
+            } catch (Exception failure) {
+                throw new IllegalStateException(failure);
+            }
+            transaction.setRollbackOnly();
+        });
+        assertThat(stored(offered).snapshot()).isEqualTo(offered.snapshot());
+        assertThat(reservations.findById(offered.getProposal().holdId()).orElseThrow().getStatus())
+                .isEqualTo(ResourceReservationStatus.HELD);
+        assertThat(notifications.findByPatientId(patient, 0, 10).items()).isEmpty();
+    }
+
+    @Test
+    void competingSubmissionsRetryWithOneScoreAndOneAssessmentPerRequest() throws Exception {
+        doReturn(true).when(holds).enabled();
+        doReturn(50).when(engine).score(any());
+        var resources = bookingResources();
+        var candidate = new AppointmentProposal(bookingSlot(10, 30), resources.doctorId(), null,
+                resources.roomId(), resources.facilityId());
+        var firstSearches = new CountDownLatch(2);
+        when(slots.generateEarliest(eq(VisitType.CONSULTATION), any(), any(), any(), any(), eq(1)))
+                .thenAnswer(call -> {
+                    firstSearches.countDown();
+                    assertThat(firstSearches.await(10, TimeUnit.SECONDS)).isTrue();
+                    return List.of(candidate);
+                });
+        String firstOwner = patientToken();
+        String secondOwner = patientToken();
+        String firstPath = createDraft(firstOwner);
+        String secondPath = createDraft(secondOwner);
+        mvc.perform(draftUpdate(firstPath, firstOwner, validDraft())).andExpect(status().isOk());
+        mvc.perform(draftUpdate(secondPath, secondOwner, validDraft())).andExpect(status().isOk());
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> mvc.perform(bearer(post(firstPath + "/submit"), firstOwner))
+                    .andExpect(status().isOk()).andReturn());
+            var second = executor.submit(() -> mvc.perform(bearer(post(secondPath + "/submit"), secondOwner))
+                    .andExpect(status().isOk()).andReturn());
+            first.get(25, TimeUnit.SECONDS);
+            second.get(25, TimeUnit.SECONDS);
+        }
+        var ids = List.of(appointmentId(firstPath), appointmentId(secondPath));
+        assertThat(ids.stream().map(id -> appointments.findById(id).orElseThrow().getStatus()))
+                .containsExactlyInAnyOrder(AppointmentStatus.AWAITING_PATIENT_RESPONSE, AppointmentStatus.AWAITING_PROPOSAL);
+        assertThat(reservations.findActiveByResource(new ResourceReference(ROOM, resources.roomId())))
+                .singleElement().satisfies(hold -> assertThat(ids).contains(hold.getAppointmentId()));
+        ids.forEach(id -> assertThat(assessments.findByAppointmentId(id)).hasSize(1));
+        verify(engine, times(2)).score(any());
+    }
+
+    @Test
+    void simultaneousSubmissionsForTheSamePatientSkipOverlappingSlotsWithDifferentAllocations() throws Exception {
+        doReturn(true).when(holds).enabled();
+        String patient = UUID.randomUUID().toString();
+        String owner = patientToken(patient);
+        var firstResources = bookingResources();
+        var secondResources = bookingResources(facilities.findById(firstResources.facilityId()).orElseThrow());
+        var firstSlot = bookingSlot(10, 15);
+        var adjacentSlot = new TimeSlot(firstSlot.endTime(), firstSlot.endTime().plusMinutes(15));
+        var first = new AppointmentProposal(firstSlot, null, firstResources.nurseId(),
+                firstResources.roomId(), firstResources.facilityId());
+        var adjacent = new AppointmentProposal(adjacentSlot, null, secondResources.nurseId(),
+                secondResources.roomId(), secondResources.facilityId());
+        when(slots.generate(eq(VisitType.LAB), any(), any(), any(), any(), eq(1))).thenReturn(List.of(first));
+        when(slots.generateAvoidingHolds(eq(VisitType.LAB), any(), any(), any(), any(), eq(1),
+                isNull(), eq(List.of(firstSlot)), eq(false))).thenAnswer(call -> {
+            assertThat(resourceAvailability.isAvailable(new ResourceReference(ROOM, secondResources.roomId()), firstSlot))
+                    .isTrue();
+            assertThat(resourceAvailability.isAvailable(new ResourceReference(NURSE, secondResources.nurseId()), firstSlot))
+                    .isTrue();
+            return List.of(adjacent);
+        });
+
+        var start = new CyclicBarrier(2);
+        doAnswer(invocation -> {
+            start.await(10, TimeUnit.SECONDS);
+            return invocation.callRealMethod();
+        }).when(AopTestUtils.<BookingLocks>getUltimateTargetObject(bookingLocks)).acquire(eq(patient), eq(List.of()));
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var firstSubmission = executor.submit(() -> submitHeldLab(owner));
+            var secondSubmission = executor.submit(() -> submitHeldLab(owner));
+            var offers = List.of(firstSubmission.get(20, TimeUnit.SECONDS), secondSubmission.get(20, TimeUnit.SECONDS));
+            assertThat(offers).extracting(offer -> offer.getProposal().timeSlot())
+                    .containsExactlyInAnyOrder(firstSlot, adjacentSlot);
+            for (var offer : offers) {
+                var hold = reservations.findById(offer.getProposal().holdId()).orElseThrow();
+                assertThat(hold.getStatus()).isEqualTo(ResourceReservationStatus.HELD);
+                assertThat(hold.getAppointmentId()).isEqualTo(offer.getAppointmentId());
+            }
+        }
+        verify(slots).generateAvoidingHolds(eq(VisitType.LAB), any(), any(), any(), any(), eq(1),
+                isNull(), eq(List.of(firstSlot)), eq(false));
     }
 
     @Test
@@ -1996,7 +2323,7 @@ class PatientAppointmentApiTest {
             PortalJwtAuthenticationConverter.class, PatientAppointmentController.class,
             StaffAppointmentController.class, AppointmentLifecycleService.class,
             StaffAppointmentAccess.class, StaffAppointmentMonitoringService.class,
-            AppointmentReminderService.class, AppointmentReminderJob.class,
+            AppointmentReminderService.class, AppointmentReminderJob.class, ProposalHolds.class, ProposalHoldExpiryJob.class,
             PatientResourceCatalog.class, PatientResourceCatalogController.class, PatientAppointmentResponses.class,
             AppointmentExceptionHandler.class, GlobalExceptionHandler.class})
     static class Config {

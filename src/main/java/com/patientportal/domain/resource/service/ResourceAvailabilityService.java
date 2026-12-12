@@ -15,6 +15,8 @@ import com.patientportal.domain.staff.model.StaffType;
 import com.patientportal.domain.staff.repository.StaffRepository;
 
 import java.time.LocalDate;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalTime;
 import java.util.Comparator;
 import java.util.List;
@@ -26,11 +28,20 @@ public final class ResourceAvailabilityService {
     private final WorkingScheduleRepository schedules;
     private final ResourceReservationRepository reservations;
     private final ClinicSchedulingPolicy clinicPolicy;
+    private final Clock clock;
 
     public ResourceAvailabilityService(
             StaffRepository staff, FacilityRepository facilities, RoomRepository rooms,
             WorkingScheduleRepository schedules, ResourceReservationRepository reservations,
             ClinicSchedulingPolicy clinicPolicy
+    ) {
+        this(staff, facilities, rooms, schedules, reservations, clinicPolicy, Clock.systemDefaultZone());
+    }
+
+    public ResourceAvailabilityService(
+            StaffRepository staff, FacilityRepository facilities, RoomRepository rooms,
+            WorkingScheduleRepository schedules, ResourceReservationRepository reservations,
+            ClinicSchedulingPolicy clinicPolicy, Clock clock
     ) {
         this.staff = staff;
         this.facilities = facilities;
@@ -38,9 +49,14 @@ public final class ResourceAvailabilityService {
         this.schedules = schedules;
         this.reservations = reservations;
         this.clinicPolicy = clinicPolicy;
+        this.clock = clock;
     }
 
     public boolean isAvailable(ResourceReference resource, TimeSlot slot) {
+        return isAvailable(resource, slot, clock.instant(), null);
+    }
+
+    public boolean isAvailable(ResourceReference resource, TimeSlot slot, Instant now, String ownHoldId) {
         if (resource == null || slot == null) {
             throw new IllegalArgumentException("Resource and time slot are required");
         }
@@ -53,6 +69,7 @@ public final class ResourceAvailabilityService {
 
         return resource.resourceType() == ResourceType.FACILITY
                 || reservations.findActiveByResource(resource).stream()
+                .filter(reservation -> reservation.blocks(now) && !reservation.getReservationId().equals(ownHoldId))
                 .noneMatch(reservation -> slot.overlaps(reservation.getTimeSlot()));
     }
 

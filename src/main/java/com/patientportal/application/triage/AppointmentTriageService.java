@@ -1,6 +1,7 @@
 package com.patientportal.application.triage;
 
 import com.patientportal.application.appointment.AutomaticAppointmentProposalService;
+import com.patientportal.application.appointment.CandidateRetries;
 import com.patientportal.application.appointment.exception.AppointmentNotFoundException;
 import com.patientportal.domain.appointment.exception.AppointmentStatusConflictException;
 import com.patientportal.domain.appointment.model.Appointment;
@@ -106,7 +107,7 @@ public class AppointmentTriageService {
         TriageEngine.Input input = new TriageEngine.Input(appointment.getIntake().visitType());
         Integer rawScore;
         try {
-            rawScore = engine.score(input);
+            rawScore = CandidateRetries.score(engine, input);
         } catch (TriageEngineUnavailableException failure) {
             return assessment.markPendingReview(TriageReasonCode.ASSESSMENT_UNAVAILABLE, Instant.now());
         }

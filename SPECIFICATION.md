@@ -21,7 +21,7 @@ Doctors, nurses, rooms and facilities are scheduling resources. Their existence 
 
 ## 3. Architecture and technology constraints
 
-- Java 21, Maven, Spring Boot, Spring Security, PostgreSQL, Spring Data JPA/Hibernate; React frontend later.
+- The backend uses Java 21, Maven, Spring Boot, Spring Security, PostgreSQL, and Spring Data JPA/Hibernate. The frontend uses React, Vite, TypeScript, React Router, Axios, Context API, and Bootstrap.
 - DDD-inspired layered architecture: domain, application, infrastructure, presentation, with configuration for wiring.
 - Domain models MUST remain framework-independent. Business invariants and lifecycle transitions belong in domain models or domain services. Application services orchestrate use cases and transactions. Controllers use DTOs and delegate business operations.
 - Domain repository interfaces are implemented by infrastructure adapters. Separate JPA entities, embeddables and mappers from domain models. Reference other aggregates by ID.
@@ -133,6 +133,7 @@ stateDiagram-v2
     AWAITING_PROPOSAL --> AWAITING_PATIENT_RESPONSE: system submits proposal to patient
     AWAITING_PATIENT_RESPONSE --> PROPOSAL_ACCEPTED
     AWAITING_PATIENT_RESPONSE --> PROPOSAL_REJECTED
+    AWAITING_PATIENT_RESPONSE --> AWAITING_PROPOSAL: temporary hold expires
     PROPOSAL_REJECTED --> AWAITING_PROPOSAL
     PROPOSAL_ACCEPTED --> AWAITING_PROPOSAL: reservation failed
     PROPOSAL_ACCEPTED --> CONFIRMED
@@ -167,10 +168,10 @@ Acceptance: planned service bookings never invoke the model; invalid or non-cons
 ## 9. Scheduling, proposals and reservations (SCH)
 
 - SCH-01: For every visit type, the scheduling system determines required resources, selects eligible resource instances, determines slot duration, and allocates slots from clinic rules, visit requirements, availability, and patient preferences. Check applicable eligibility for planned services before allocation. Apply approved triage priority where available. A planned service booking needs no urgency score to schedule. Patient preferences are not guaranteed bookings.
-- SCH-02: ResourceReservation owns allocation lifecycle. Verify doctor/nurse/room/facility availability as required, for the entire slot. Prevent overlapping resource reservations and patient bookings even under concurrent requests.
-- SCH-03: For an eligible request, the system selects a suitable future slot and submits the proposal directly to the patient without a staff approval step. Persist the selected `AppointmentProposal` as an owned value object and advance to `AWAITING_PATIENT_RESPONSE`. Office staff can monitor request and proposal status. Booking confirmation follows SCH-05.
-- SCH-04: Patient can accept or reject a proposal and request another slot. Reject expired/past proposals. Proposal expiry and temporary hold policy require clarification.
-- SCH-05: Confirmation requires accepted proposal and successful matching reservation. Assign unique appointment number, reservation ID and confirmation timestamp. On reservation failure return to awaiting proposal. Coordinate writes atomically where possible.
+- SCH-02: `ResourceReservation` owns temporary holds, confirmed reservations, releases, and expiries. Doctors, nurses, and rooms are exclusive across overlapping slots. Facilities are shared and still require active status and schedule coverage. Live holds also prevent overlapping offers for the same patient. Use PostgreSQL transaction-scoped advisory locks with the patient first and sorted, deduplicated exclusive resource keys second, plus optimistic versions and client revision checks.
+- SCH-03: The system writes the selected `AppointmentProposal` and its matching hold in one transaction and advances the request directly to `AWAITING_PATIENT_RESPONSE`. Office staff can monitor request and proposal status. The deadline is the earlier of the slot start and the server time plus `portal.appointments.hold-duration` (ISO-8601 duration, default `PT30M`). Each new hold saves its deadline. Candidate contention can retry in a fresh transaction while reusing the triage score from the same request.
+- SCH-04: A hold stops blocking availability at its exact deadline. Bounded, scheduled cleanup marks it `EXPIRED` and returns the matching pending request to `AWAITING_PROPOSAL`. The owner can ask for a fresh proposal through the existing alternative action. Accepting or rejecting an expired offer returns HTTP 409 after the expiry and reset commit. Rejecting a live offer releases its hold. Patient proposal responses expose the deadline so the portal can stop offering acceptance when it expires.
+- SCH-05: Confirmation promotes the matching live hold in place and saves the booked appointment and confirmation alert atomically. Assign a unique appointment number and confirmation timestamp. An ordinary booking conflict releases the live hold and returns the request to `AWAITING_PROPOSAL` before HTTP 409. Historical proposals with no hold retain reservation creation on acceptance and honor competing live holds. Existing confirmed and released rows retain their original semantics.
 - SCH-06: Patient can view own upcoming and historical appointments, request status and confirmed details.
 
 Acceptance: system rules determine the resources, duration, and slot for every visit type; a bypass request can schedule without a model result; incompatible or unavailable resources are rejected; eligible generated proposals reach the patient automatically; patient-facing surfaces omit triage scores and bands; adjacent non-overlapping slots are allowed; concurrent conflicting bookings cannot both succeed; acceptance alone does not confirm; a confirmed appointment has a matching reservation and unique number.
@@ -185,7 +186,7 @@ Acceptance: system rules determine the resources, duration, and slot for every v
 ## 10. Cancellation, rescheduling and attendance (LIFE)
 
 - LIFE-01: Eligible confirmed appointments may be cancelled before cutoff with a reason; release associated reservation and preserve history.
-- LIFE-02: Rescheduling links a replacement appointment. Preserve original booking until replacement is successfully confirmed; coordinate release and status changes. Verify same patient and replacement validity. Resolve overlap handling during replacement booking explicitly.
+- LIFE-02: Rescheduling requires an owned replacement proposal of the same visit type in a non-overlapping slot. Acquire the union of both allocations under the patient lock. Confirm the replacement, release the original reservation, link both appointments, and record the alert in one transaction. An expired replacement returns HTTP 409 after its expiry commits and leaves the original booking intact.
 - LIFE-03: Authorized staff mark completed or no-show only when timing and attendance rules allow. Do not automatically infer attendance from elapsed time.
 
 Acceptance: cutoff enforced; terminal states cannot be edited as drafts; cancellation releases resources; failed rescheduling does not lose original booking; historical records remain accessible.
@@ -209,7 +210,7 @@ Acceptance: the configured X applies to all three reminder cases. Repeated and c
 
 ## 13. API and frontend requirements
 
-Backend first; React later. Use request/response DTOs, input validation, consistent error responses and authenticated principal for identity. Do not serialize persistence entities directly. Map validation, access, not-found and concurrency errors appropriately; define exact API contracts in CURRENT_TASK.md before implementation. The patient appointment API supports creating, reading, editing, submitting, and reopening an owned request under `/api/patient/appointments`. Submission returns the saved appointment state and applicable field errors. Patient appointment responses expose the appointment status and any proposal awaiting the patient's response. Triage scores and bands are restricted to authorized staff views. React must send the access token in the `Authorization: Bearer` header, discard it on logout, and return to sign-in when it expires. Configure CORS for the approved deployment topology. Do not weaken security to simplify frontend integration.
+Use request/response DTOs, input validation, consistent error responses and the authenticated principal for identity. Do not serialize persistence entities directly. Map validation, access, not-found and concurrency errors appropriately. Define exact API contracts in CURRENT_TASK.md before implementation. The patient appointment API supports creating, reading, editing, submitting, and reopening an owned request under `/api/patient/appointments`. Submission returns the saved appointment state and applicable field errors. Patient appointment responses expose the appointment status and any proposal awaiting the patient's response. Triage scores and bands are restricted to authorized staff views. The React client sends the access token in the `Authorization: Bearer` header, discards it on logout, and returns to sign-in when it expires. Configure CORS for the approved deployment topology. Do not weaken security to simplify frontend integration.
 
 ## 14. Quality, privacy and testing
 
@@ -241,19 +242,18 @@ See PROGRESS.md for verification details and test results.
 | Patient appointment request API | Implemented for owned requests, including an owner-only list of drafts and submitted requests. Patient responses expose applicable proposals and booking details. |
 | Visit-type routing, consent, and system scheduling | Conditional validation, planned-service bypass, visit-type resource and duration rules, slot generation, and urgency routing are implemented. Detailed service eligibility remains pending. |
 | Resource catalog and working schedules | Implemented under `domain.resource`, with PostgreSQL adapters and availability checks. |
-| Automatic proposal submission | Implemented. Eligible requests with a suitable slot advance to `AWAITING_PATIENT_RESPONSE` and the owner can read the proposal. |
-| Triage and resource reservations | Mock triage and PostgreSQL persistence are implemented. Booking uses atomic reservation and confirmation with PostgreSQL locks. Trained ML and clinical handoff remain pending. |
+| Automatic proposal submission | Implemented. Eligible requests with a suitable slot advance to `AWAITING_PATIENT_RESPONSE` with a temporary hold and a deadline visible to the owner. |
+| Triage and resource reservations | Mock triage and PostgreSQL persistence are implemented. PostgreSQL locks coordinate hold creation, expiry, and atomic confirmation. Trained ML and clinical handoff remain pending. |
 | Appointment lifecycle and history | Patient proposal acceptance, rejection, alternatives, cancellation, atomic rescheduling, upcoming appointments, and history are implemented. Authorized staff can record completion and no-show. |
 | Staff appointment monitoring | Office staff and administrators can view status counts, search and filter submitted appointments, review triage results, and retry eligible pending assessments. Current drafts remain private to their owners. |
 | Insurance, bills, and lab reports | Patient submissions and manual insurance verification are implemented. Patients have read-only access to their own bills and lab reports. |
 | In-portal reminders and alerts | Implemented and verified. Administrators configure X. Patients can view their scheduled reminders and committed appointment and insurance alerts. |
-| React | Planned |
+| React frontend | Implemented for patients, office staff, and administrators. Patients can manage appointments, view and update contact details, submit insurance, and view bills, lab reports, and notifications. Office staff can monitor appointments and triage, record attendance, and review insurance. Administrators can configure reminder lead time and monitor appointments. |
 
 Recommended next increments:
 
 1. Define planned-service eligibility, clinical escalation, audit, and data migration decisions that remain open.
 2. Integrate the trained supervised scoring model after clinical validation, privacy review, and approval.
-3. Implement the frontend.
 
 This sequence is adjustable with owner approval.
 
@@ -270,4 +270,4 @@ Public self-registration, online payments, medication refills, chat/messaging, e
 5. Run relevant tests and report changes, assumptions, failures and limitations.
 6. Update PROGRESS.md only with verified results; review and commit changes.
 
-Open decisions must not be silently invented: original business requirements reconciliation, profile approval scope, clinic calendar/time zone and cutoff policy, the path for declined or unanswered ML consent, planned-service eligibility rules, clinical escalation and referral workflow, routing and referral audit requirements, proposal expiration/holds, resource catalog persistence, schedule exceptions and location-specific staff hours, booking concurrency mechanism, supervised model training and clinical validation, insurance/record schemas, and production privacy/security requirements.
+Open decisions must not be silently invented: original business requirements reconciliation, profile approval scope, clinic calendar/time zone and cutoff policy, the path for declined or unanswered ML consent, planned-service eligibility rules, clinical escalation and referral workflow, routing and referral audit requirements, schedule exceptions and location-specific staff hours, supervised model training and clinical validation, insurance/record schemas, and production privacy/security requirements.

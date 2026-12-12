@@ -1,5 +1,7 @@
 package com.patientportal.presentation.controller;
 
+import com.patientportal.application.appointment.CandidateRetries;
+
 import com.patientportal.application.appointment.AppointmentLifecycleService;
 import com.patientportal.application.appointment.StaffAppointmentMonitoringService;
 import com.patientportal.application.identity.AuthenticatedUser;
@@ -73,7 +75,7 @@ public class StaffAppointmentController {
     @PostMapping("/{id}/triage/retry")
     public StaffAppointmentResponse.Retry retry(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
                                                 @Valid @RequestBody ProposalAction request) {
-        var outcome = monitoring.retry(user, id, request.expectedUpdatedAt());
+        var outcome = CandidateRetries.run(() -> monitoring.retry(user, id, request.expectedUpdatedAt()));
         return new StaffAppointmentResponse.Retry(responses.staffDetail(outcome.appointment()),
                 outcome.assessments().stream().map(StaffAppointmentResponse.Triage::from).toList());
     }

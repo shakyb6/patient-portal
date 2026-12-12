@@ -605,6 +605,17 @@ public class Appointment {
         this.updatedAt = currentTime;
     }
 
+    public void withdrawHeldProposal(LocalDateTime now) {
+        ensureStatus(AppointmentStatus.AWAITING_PATIENT_RESPONSE);
+        ensureValidUpdateTime(now);
+        if (proposal == null || proposal.holdId() == null) {
+            throw new AppointmentStatusConflictException("No held proposal exists");
+        }
+        proposal = null;
+        status = AppointmentStatus.AWAITING_PROPOSAL;
+        updatedAt = now;
+    }
+
     public boolean canModify(
             LocalDateTime currentTime,
             Duration cutoff

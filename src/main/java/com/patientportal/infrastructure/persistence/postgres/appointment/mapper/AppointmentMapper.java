@@ -146,13 +146,15 @@ public class AppointmentMapper {
         return proposal == null ? null : new Proposal(
                 PreciseTimestamp.from(proposal.timeSlot().startTime()),
                 PreciseTimestamp.from(proposal.timeSlot().endTime()),
-                proposal.doctorId(), proposal.nurseId(), proposal.roomId(), proposal.facilityId());
+                proposal.doctorId(), proposal.nurseId(), proposal.roomId(), proposal.facilityId(),
+                proposal.holdId(), proposal.holdExpiresAt());
     }
 
     private static AppointmentProposal toProposal(Proposal proposal) {
         return proposal == null ? null : new AppointmentProposal(
                 new TimeSlot(proposal.start().toLocalDateTime(), proposal.end().toLocalDateTime()),
-                proposal.doctorId(), proposal.nurseId(), proposal.roomId(), proposal.facilityId());
+                proposal.doctorId(), proposal.nurseId(), proposal.roomId(), proposal.facilityId(),
+                proposal.holdId(), proposal.holdExpiresAt());
     }
 
     private static LocalDateTime toLocalDateTime(PreciseTimestamp timestamp) {

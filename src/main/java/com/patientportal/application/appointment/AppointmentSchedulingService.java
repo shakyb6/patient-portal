@@ -63,6 +63,13 @@ public class AppointmentSchedulingService {
     List<AppointmentProposal> findCandidates(
             Appointment appointment, LocalDateTime now, LocalDate from, LocalDate through, int maxResults, TimeSlot excluded
     ) {
+        return findCandidates(appointment, now, from, through, maxResults, excluded, List.of());
+    }
+
+    List<AppointmentProposal> findCandidates(
+            Appointment appointment, LocalDateTime now, LocalDate from, LocalDate through,
+            int maxResults, TimeSlot excluded, List<TimeSlot> heldSlots
+    ) {
         String appointmentId = appointment.getAppointmentId();
         AppointmentStatus status = appointment.getStatus();
         if (status == AppointmentStatus.REFERRED_TO_CLINICAL_STAFF) {
@@ -74,18 +81,16 @@ public class AppointmentSchedulingService {
             throw new AppointmentStatusConflictException("Appointment is not ready for scheduling");
         }
         if (!visitType.usesMlTriage()) {
-            return generate(appointment, visitType, now, from, through, maxResults, excluded);
+            return generate(appointment, visitType, now, from, through, maxResults, excluded, heldSlots, false);
         }
         if (appointment.getTriageConsent() == null || !appointment.getTriageConsent().isComplete()) {
             throw new AppointmentStatusConflictException("Scheduling a triaged visit requires affirmative consent");
         }
 
         return switch (completedUrgency(appointmentId)) {
-            case ROUTINE -> generate(appointment, visitType, now, from, through, maxResults, excluded);
-            case SOON -> excluded == null
-                    ? slots.generateEarliest(visitType, appointment.getPreferences(), now, from, through, maxResults)
-                    : slots.generateEarliest(visitType, appointment.getPreferences(), now, from, through, maxResults, excluded);
-            case URGENT -> sameDayOrRefer(appointment, visitType, now, maxResults, excluded);
+            case ROUTINE -> generate(appointment, visitType, now, from, through, maxResults, excluded, heldSlots, false);
+            case SOON -> generate(appointment, visitType, now, from, through, maxResults, excluded, heldSlots, true);
+            case URGENT -> sameDayOrRefer(appointment, visitType, now, maxResults, excluded, heldSlots);
             case EMERGENCY -> List.of();
         };
     }
@@ -99,10 +104,12 @@ public class AppointmentSchedulingService {
     }
 
     private List<AppointmentProposal> sameDayOrRefer(
-            Appointment appointment, VisitType visitType, LocalDateTime now, int maxResults, TimeSlot excluded
+            Appointment appointment, VisitType visitType, LocalDateTime now, int maxResults,
+            TimeSlot excluded, List<TimeSlot> heldSlots
     ) {
         LocalDate today = now.toLocalDate();
-        List<AppointmentProposal> candidates = generate(appointment, visitType, now, today, today, maxResults, excluded);
+        List<AppointmentProposal> candidates =
+                generate(appointment, visitType, now, today, today, maxResults, excluded, heldSlots, false);
         if (candidates.isEmpty()) {
             appointment.referWhenUrgentSlotUnavailable(now);
         }
@@ -111,8 +118,18 @@ public class AppointmentSchedulingService {
 
     private List<AppointmentProposal> generate(
             Appointment appointment, VisitType visitType, LocalDateTime now,
-            LocalDate from, LocalDate through, int maxResults, TimeSlot excluded
+            LocalDate from, LocalDate through, int maxResults, TimeSlot excluded, List<TimeSlot> heldSlots,
+            boolean earliest
     ) {
+        if (!heldSlots.isEmpty()) {
+            return slots.generateAvoidingHolds(visitType, appointment.getPreferences(), now, from, through,
+                    maxResults, excluded, heldSlots, earliest);
+        }
+        if (earliest) {
+            return excluded == null
+                    ? slots.generateEarliest(visitType, appointment.getPreferences(), now, from, through, maxResults)
+                    : slots.generateEarliest(visitType, appointment.getPreferences(), now, from, through, maxResults, excluded);
+        }
         return excluded == null
                 ? slots.generate(visitType, appointment.getPreferences(), now, from, through, maxResults)
                 : slots.generate(visitType, appointment.getPreferences(), now, from, through, maxResults, excluded);

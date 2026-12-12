@@ -74,7 +74,8 @@ public class SlotGenerationService {
             VisitType visitType, AppointmentPreferences preferences, LocalDateTime now,
             LocalDate from, LocalDate through, int maxResults, TimeSlot excluded
     ) {
-        return generate(visitType, preferences, now, from, through, maxResults, excluded, preferenceOrder(preferences));
+        return generate(visitType, preferences, now, from, through, maxResults, excluded, List.of(),
+                preferenceOrder(preferences));
     }
 
     @Transactional(readOnly = true)
@@ -90,15 +91,28 @@ public class SlotGenerationService {
             VisitType visitType, AppointmentPreferences preferences, LocalDateTime now,
             LocalDate from, LocalDate through, int maxResults, TimeSlot excluded
     ) {
-        Comparator<AppointmentProposal> earliestFirst =
-                Comparator.comparing((AppointmentProposal proposal) -> proposal.timeSlot().startTime())
-                        .thenComparing(preferenceOrder(preferences));
-        return generate(visitType, preferences, now, from, through, maxResults, excluded, earliestFirst);
+        return generate(visitType, preferences, now, from, through, maxResults, excluded, List.of(),
+                earliestOrder(preferences));
+    }
+
+    @Transactional(readOnly = true)
+    public List<AppointmentProposal> generateAvoidingHolds(
+            VisitType visitType, AppointmentPreferences preferences, LocalDateTime now, LocalDate from, LocalDate through,
+            int maxResults, TimeSlot excluded, List<TimeSlot> heldSlots, boolean earliest
+    ) {
+        return generate(visitType, preferences, now, from, through, maxResults, excluded, heldSlots,
+                earliest ? earliestOrder(preferences) : preferenceOrder(preferences));
+    }
+
+    private static Comparator<AppointmentProposal> earliestOrder(AppointmentPreferences preferences) {
+        return Comparator.comparing((AppointmentProposal proposal) -> proposal.timeSlot().startTime())
+                .thenComparing(preferenceOrder(preferences));
     }
 
     private List<AppointmentProposal> generate(
             VisitType visitType, AppointmentPreferences preferences, LocalDateTime now,
-            LocalDate from, LocalDate through, int maxResults, TimeSlot excluded, Comparator<AppointmentProposal> order
+            LocalDate from, LocalDate through, int maxResults, TimeSlot excluded, List<TimeSlot> heldSlots,
+            Comparator<AppointmentProposal> order
     ) {
         if (now == null || from == null || through == null) {
             throw new IllegalArgumentException("Current time and search dates are required");
@@ -137,7 +151,7 @@ public class SlotGenerationService {
                     start = start.plusMinutes(SLOT_STEP_MINUTES)) {
                 if (start.isAfter(now)) {
                     TimeSlot slot = new TimeSlot(start, start.plus(rule.duration()));
-                    if (!slot.equals(excluded)) {
+                    if (!slot.equals(excluded) && heldSlots.stream().noneMatch(slot::overlaps)) {
                         addCandidates(candidates, roomsByFacility, required, doctors, nurses, slot);
                     }
                 }

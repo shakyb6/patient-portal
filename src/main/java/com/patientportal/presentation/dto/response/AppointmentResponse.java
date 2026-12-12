@@ -7,6 +7,7 @@ import com.patientportal.domain.appointment.model.AppointmentStatus;
 import com.patientportal.presentation.dto.AppointmentDraftFields;
 
 import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.function.Function;
 
@@ -81,14 +82,15 @@ public record AppointmentResponse(
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record PatientProposal(
             LocalDateTime startTime, LocalDateTime endTime, String facilityId, String doctorId, String nurseId,
-            String facilityName, String doctorName, String nurseName, String roomName
+            String facilityName, String doctorName, String nurseName, String roomName, Instant holdExpiresAt
     ) {
         static PatientProposal from(AppointmentProposal proposal) {
             if (proposal == null) {
                 return null;
             }
             return new PatientProposal(proposal.timeSlot().startTime(), proposal.timeSlot().endTime(),
-                    proposal.facilityId(), proposal.doctorId(), proposal.nurseId(), null, null, null, null);
+                    proposal.facilityId(), proposal.doctorId(), proposal.nurseId(), null, null, null, null,
+                    proposal.holdExpiresAt());
         }
     }
 

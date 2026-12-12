@@ -28,8 +28,10 @@ public class PostgresBookingLocks implements BookingLocks {
         Stream<String> exclusiveKeys = resources.stream()
                 .filter(resource -> resource.resourceType() != ResourceType.FACILITY)
                 .map(resource -> "booking:resource:" + resource.resourceType() + ":" + resource.resourceId());
-        List<Long> keys = Stream.concat(Stream.of("booking:patient:" + patientId), exclusiveKeys)
-                .map(PostgresBookingLocks::lockKey).distinct().sorted().toList();
+        long patientKey = lockKey("booking:patient:" + patientId);
+        jdbc.queryForList("select pg_advisory_xact_lock(?)", patientKey);
+        List<Long> keys = exclusiveKeys.map(PostgresBookingLocks::lockKey)
+                .filter(key -> key != patientKey).distinct().sorted().toList();
 
         for (long key : keys) {
             jdbc.queryForList("select pg_advisory_xact_lock(?)", key);

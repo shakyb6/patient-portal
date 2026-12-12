@@ -4,6 +4,7 @@ import { appointmentSlotLabel, clinicDate, clinicDateTime, clinicTime } from './
 import { appointmentPath, usesTriage, visitTypes } from './appointmentRequests'
 import type { AppointmentRequest, AppointmentSlot, ProposalAction, ValidationError } from './appointmentRequests'
 import { EmergencyGuidance } from './AppointmentDraftForm'
+import { useProposalExpiry } from './useProposalExpiry'
 
 export function ValidationSummary({ errors }: { errors: ValidationError[] }) {
   const summary = useRef<HTMLElement>(null)
@@ -54,14 +55,24 @@ export function ProposalOptions({ request, busy, respond }: {
   busy: boolean
   respond: (action: ProposalAction) => void
 }) {
+  const expired = useProposalExpiry(request.proposal?.holdExpiresAt)
   if (request.status === 'AWAITING_PATIENT_RESPONSE' && request.proposal) {
     return (
       <section className="border rounded-3 p-3 p-md-4 mb-4" aria-labelledby="proposal-title">
         <h2 id="proposal-title" className="h5">Proposed appointment</h2>
         <SlotDetails slot={request.proposal} />
+        <ProposalDeadline slot={request.proposal} expired={expired} />
         <div className="d-grid d-sm-flex flex-wrap gap-2 mt-3">
-          <button type="button" className="btn btn-primary" onClick={() => respond('accept')} disabled={busy}>Accept proposal</button>
-          <button type="button" className="btn btn-outline-secondary" onClick={() => respond('reject')} disabled={busy}>Decline proposal</button>
+          {expired ? (
+            <button type="button" className="btn btn-primary" onClick={() => respond('alternative')} disabled={busy}>
+              Request a fresh proposal
+            </button>
+          ) : (
+            <>
+              <button type="button" className="btn btn-primary" onClick={() => respond('accept')} disabled={busy}>Accept proposal</button>
+              <button type="button" className="btn btn-outline-secondary" onClick={() => respond('reject')} disabled={busy}>Decline proposal</button>
+            </>
+          )}
         </div>
       </section>
     )
@@ -78,6 +89,16 @@ export function ProposalOptions({ request, busy, respond }: {
   }
 
   return null
+}
+
+export function ProposalDeadline({ slot, expired }: { slot: AppointmentSlot; expired: boolean }) {
+  if (!slot.holdExpiresAt) return null
+  const deadline = new Date(slot.holdExpiresAt)
+  return (
+    <p role="status" className="mt-2 mb-0">
+      {expired ? 'This temporary reservation has expired.' : <>Held until <time dateTime={slot.holdExpiresAt}>{deadline.toLocaleString()}</time> (your local time).</>}
+    </p>
+  )
 }
 
 export function BookingDetails({ request, originalId, detailPath = appointmentPath }: {

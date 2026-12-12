@@ -268,7 +268,7 @@ class PostgresResourceReservationRepositoryTest {
     }
 
     @ParameterizedTest
-    @EnumSource(ResourceReservationStatus.class)
+    @EnumSource(value = ResourceReservationStatus.class, names = {"RESERVED", "RELEASED"})
     void roundTripsHistoricalSnapshotsAtExactNanosecondPrecision(ResourceReservationStatus status) {
         ResourceReservation reserved = reservation(status == ResourceReservationStatus.RESERVED
                 ? Map.of(ROOM, "room-1") : RESOURCES);

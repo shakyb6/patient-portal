@@ -1,14 +1,21 @@
 package com.patientportal.domain.appointment.model;
 
+import java.time.Instant;
+
 public record AppointmentProposal(
         TimeSlot timeSlot,
         String doctorId,
         String nurseId,
         String roomId,
-        String facilityId
+        String facilityId,
+        String holdId,
+        Instant holdExpiresAt
 ) {
 
     public AppointmentProposal {
+        if ((holdId == null) != (holdExpiresAt == null)) {
+            throw new IllegalArgumentException("Proposal hold ID and deadline must be recorded together");
+        }
 
         if (timeSlot == null) {
             throw new IllegalArgumentException(
@@ -21,6 +28,10 @@ public record AppointmentProposal(
                     "Facility ID is required"
             );
         }
+    }
+
+    public AppointmentProposal(TimeSlot slot, String doctor, String nurse, String room, String facility) {
+        this(slot, doctor, nurse, room, facility, null, null);
     }
 
     public boolean satisfies(ResourceRequirements requirements) {

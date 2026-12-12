@@ -16,10 +16,12 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 
 import static com.patientportal.application.appointment.AppointmentBookingService.currentProposal;
 import static com.patientportal.application.appointment.AppointmentBookingService.requireCurrent;
@@ -69,7 +71,7 @@ public class AppointmentLifecycleService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public Appointment reschedule(AuthenticatedUser user, String id, LocalDateTime expectedUpdatedAt,
+    public Optional<Appointment> reschedule(AuthenticatedUser user, String id, LocalDateTime expectedUpdatedAt,
                                   String replacementId, LocalDateTime replacementExpectedUpdatedAt) {
         Appointment original = booking.loadCurrent(user, id, expectedUpdatedAt);
         if (id.equals(replacementId)) {
@@ -88,6 +90,9 @@ public class AppointmentLifecycleService {
         replacement = booking.reloadCurrent(replacementId, replacementExpectedUpdatedAt);
         requireSameProposal(originalProposal, confirmedProposal(original));
         requireSameProposal(replacementProposal, currentProposal(replacement));
+        if (booking.expireIfDue(replacement, clock.instant())) {
+            return Optional.empty();
+        }
         if (original.getIntake().visitType() != replacement.getIntake().visitType()
                 || originalProposal.timeSlot().overlaps(replacementProposal.timeSlot())) {
             throw new AppointmentStatusConflictException("Replacement must have the same visit type and a non-overlapping slot");
@@ -96,18 +101,23 @@ public class AppointmentLifecycleService {
         ResourceReservation originalReservation = matchingReservation(original);
         requireModifiable(original, LocalDateTime.now(clock));
         booking.requireFuture(replacementProposal.timeSlot());
-        if (!booking.canBook(replacement, replacementProposal, replacementResources)) {
+        boolean bookable = booking.canBook(replacement, replacementProposal, replacementResources);
+        Instant decisionInstant = clock.instant();
+        if (booking.expireIfDue(replacement, decisionInstant)) {
+            return Optional.empty();
+        }
+        if (!bookable) {
             throw new AppointmentStatusConflictException("The replacement slot is no longer bookable");
         }
-        LocalDateTime now = booking.requireFuture(replacementProposal.timeSlot());
+        LocalDateTime now = booking.requireFuture(replacementProposal.timeSlot(), decisionInstant);
         requireModifiable(original, now);
 
-        booking.confirmLocked(replacement, replacementProposal, replacementIds, now);
+        booking.confirmLocked(replacement, replacementProposal, replacementIds, now, decisionInstant);
         original.markRescheduled(replacementId, now, policy.getCancellationCutoff());
         reservations.save(originalReservation.release(now));
         appointments.save(original);
         alerts.appointmentRescheduled(original, replacement);
-        return replacement;
+        return Optional.of(replacement);
     }
 
     @Transactional(readOnly = true)

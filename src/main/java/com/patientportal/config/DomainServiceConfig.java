@@ -39,9 +39,9 @@ public class DomainServiceConfig {
     public ResourceAvailabilityService resourceAvailabilityService(
             StaffRepository staff, FacilityRepository facilities, RoomRepository rooms,
             WorkingScheduleRepository schedules, ResourceReservationRepository reservations,
-            ClinicSchedulingPolicy clinicPolicy
+            ClinicSchedulingPolicy clinicPolicy, Clock clock
     ) {
-        return new ResourceAvailabilityService(staff, facilities, rooms, schedules, reservations, clinicPolicy);
+        return new ResourceAvailabilityService(staff, facilities, rooms, schedules, reservations, clinicPolicy, clock);
     }
 
     @Bean

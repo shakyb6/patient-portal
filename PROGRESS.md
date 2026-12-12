@@ -3,6 +3,18 @@
 
 # Patient Portal Progress
 
+## Temporary proposal holds
+
+- PostgreSQL stores a temporary `ResourceReservation` with each new proposal. The hold lasts up to 30 minutes by default and ends no later than slot start. Live holds block overlapping exclusive resources and offers for the same patient. Facilities remain shared. At the deadline, availability opens immediately and scheduled cleanup clears the expired proposal.
+- Acceptance promotes the original hold ID. Rejection releases a live hold. Expired accept, reject, and reschedule actions commit the expiry and request reset before returning HTTP 409. A failed reschedule preserves the original booking.
+- Candidate retries run in separate service transactions with patient-first advisory locking and reuse the triage engine outcome for the request. Each failed attempt rolls back before the next search starts. Legacy reservations and offers use the existing booking path with the new availability checks.
+- The patient portal displays the deadline, stops offering acceptance at expiry, and lets the patient request a fresh proposal. It displays the deadline in the rescheduling comparison as well. [CURRENT_TASK.md](CURRENT_TASK.md) · [SPECIFICATION.md](SPECIFICATION.md#9-scheduling-proposals-and-reservations-sch)
+- All 452 Maven tests passed against disposable PostgreSQL 18.6, with zero failures, errors, or skips. The tests cover competing proposals, exact expiry and cleanup, acceptance races, rollback, and preservation of the original booking after replacement expiry. Frontend lint and build passed. Headless Edge verified the deadline with a 20-second configured hold, fresh proposal and acceptance, and expired replacement behavior including HTTP 409 and the saved original booking.
+- A separate PostgreSQL restart check verified legacy proposal acceptance and persistence of an active hold across application restarts.
+- Follow-up tests raced a held reschedule against cancellation and expiry cleanup, and raced two requests from the same patient with separate room and nurse allocations. Both cases preserved consistent bookings and holds. Slot generation excluded overlapping offers and allowed adjacent slots.
+- Verified the in-place upgrade from `fe1abe6` on disposable PostgreSQL 18.6 using the existing Hibernate schema-update configuration. The new version added four nullable hold columns and preserved legacy appointment, reservation, and allocation data exactly. The upgraded application accepted a pre-upgrade offer and created and confirmed a new held offer.
+- All 456 Maven tests passed in the follow-up run, with zero failures, errors, or skips. Frontend lint and build passed. [CURRENT_TASK.md](CURRENT_TASK.md)
+
 ## Administrator dashboard and reminder settings verified on 2026-12-11
 
 - Added an admin-only Bootstrap dashboard at `/admin` with the saved reminder lead time or an unset state and a link to the existing staff appointment dashboard. Saving uses the existing API and accepts whole numbers from 1 through 90 calendar days.
@@ -272,7 +284,7 @@ Compared [SPECIFICATION.md](SPECIFICATION.md), [AGENTS.md](AGENTS.md), and [CURR
 
 - **Trained ML and clinical handoff (TRI-01–06).** The internal mock workflow and assessment persistence are verified. Approved clinical inputs and privacy checks for real inference, trained model integration, and the clinical escalation and handoff workflow remain pending.
 - **Records (REC).** Production ingestion of bills and lab reports remains pending.
-- **Frontend and deployment (§§3, 13–14).** React, deployment CORS settings, controlled schema migrations, and production privacy and clinical readiness checks are pending.
+- **Deployment (§§3, 13–14).** Deployment CORS settings, controlled schema migrations, and production privacy and clinical readiness checks are pending.
 
 ### Inconsistencies with the requirements
 

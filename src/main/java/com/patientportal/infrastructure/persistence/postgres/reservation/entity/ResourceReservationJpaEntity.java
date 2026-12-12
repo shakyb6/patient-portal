@@ -1,6 +1,8 @@
 package com.patientportal.infrastructure.persistence.postgres.reservation.entity;
 
 import com.patientportal.domain.appointment.model.ResourceType;
+import com.patientportal.domain.reservation.model.ResourceReservationStatus;
+import jakarta.persistence.Enumerated;
 import com.patientportal.infrastructure.persistence.postgres.appointment.entity.AppointmentJpaValues.PreciseTimestamp;
 import jakarta.persistence.AttributeOverride;
 import jakarta.persistence.AttributeOverrides;
@@ -20,6 +22,7 @@ import jakarta.persistence.Version;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.time.Instant;
 
 @Entity
 @Table(name = "resource_reservations")
@@ -68,6 +71,13 @@ public class ResourceReservationJpaEntity {
     })
     private PreciseTimestamp releasedAt;
 
+    @Column(name = "hold_expires_at", updatable = false)
+    private Instant holdExpiresAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "hold_status")
+    private ResourceReservationStatus holdStatus;
+
     @ElementCollection
     @CollectionTable(name = "resource_reservation_allocations", joinColumns = @JoinColumn(name = "reservation_id"))
     @MapKeyEnumerated(EnumType.STRING)
@@ -80,7 +90,8 @@ public class ResourceReservationJpaEntity {
 
     public ResourceReservationJpaEntity(
             String reservationId, String appointmentId, PreciseTimestamp slotStart, PreciseTimestamp slotEnd,
-            PreciseTimestamp reservedAt, PreciseTimestamp releasedAt, Map<ResourceType, String> resourceIds
+            PreciseTimestamp reservedAt, PreciseTimestamp releasedAt, Map<ResourceType, String> resourceIds,
+            Instant holdExpiresAt, ResourceReservationStatus holdStatus
     ) {
         this.reservationId = reservationId;
         this.appointmentId = appointmentId;
@@ -89,6 +100,8 @@ public class ResourceReservationJpaEntity {
         this.reservedAt = reservedAt;
         this.releasedAt = releasedAt;
         this.resourceIds.putAll(resourceIds);
+        this.holdExpiresAt = holdExpiresAt;
+        this.holdStatus = holdStatus;
     }
 
     public String getReservationId() {
@@ -121,5 +134,17 @@ public class ResourceReservationJpaEntity {
 
     public void recordRelease(PreciseTimestamp releasedAt) {
         this.releasedAt = releasedAt;
+    }
+
+    public Instant getHoldExpiresAt() {
+        return holdExpiresAt;
+    }
+
+    public ResourceReservationStatus getHoldStatus() {
+        return holdStatus;
+    }
+
+    public void recordHoldStatus(ResourceReservationStatus status) {
+        holdStatus = status;
     }
 }

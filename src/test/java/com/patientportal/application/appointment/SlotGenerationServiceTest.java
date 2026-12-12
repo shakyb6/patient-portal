@@ -85,6 +85,18 @@ class SlotGenerationServiceTest {
     }
 
     @Test
+    void excludesEveryAllocationOverlappingAHoldAndKeepsAdjacentSlots() {
+        var held = new TimeSlot(MONDAY.atTime(9, 15), MONDAY.atTime(9, 45));
+
+        var candidates = service.generateAvoidingHolds(
+                VisitType.LAB, null, NOW, MONDAY, MONDAY, 8, null, List.of(held), false);
+
+        assertThat(candidates).noneMatch(candidate -> candidate.timeSlot().overlaps(held));
+        assertThat(candidates).anyMatch(candidate -> candidate.timeSlot().endTime().equals(held.startTime()));
+        assertThat(candidates).anyMatch(candidate -> candidate.timeSlot().startTime().equals(held.endTime()));
+    }
+
+    @Test
     void ranksPreferencesBeforeTheLimitEvenWhenAMatchStartsOnALaterDay() {
         LocalDate tuesday = MONDAY.plusDays(1);
         AppointmentPreferences preferences = new AppointmentPreferences(

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { SlotDetails } from './AppointmentRequestDetails'
+import { ProposalDeadline, SlotDetails } from './AppointmentRequestDetails'
+import { useProposalExpiry } from './useProposalExpiry'
 import { appointmentSlotLabel } from './appointmentDisplay'
 import { appointmentError, appointmentRequests, appointmentRequestsPath } from './appointmentRequests'
 import type { AppointmentRequest, AppointmentSummary } from './appointmentRequests'
@@ -57,6 +58,7 @@ function RescheduleBookingForm({ request, busy, onConfirm, close }: {
   const [selectionError, setSelectionError] = useState('')
   const visitType = request.intake?.visitType
   const originalId = request.appointmentId
+  const replacementExpired = useProposalExpiry(selected?.proposal?.holdExpiresAt)
 
   useEffect(() => {
     const active = new AbortController()
@@ -94,7 +96,7 @@ function RescheduleBookingForm({ request, busy, onConfirm, close }: {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (selected && !busy) onConfirm(selected)
+    if (selected && !busy && !replacementExpired) onConfirm(selected)
   }
 
   return (
@@ -138,13 +140,14 @@ function RescheduleBookingForm({ request, busy, onConfirm, close }: {
                 <section className="col-md-6">
                   <h3 className="h6">Proposed replacement</h3>
                   <SlotDetails slot={selected.proposal} />
+                  <ProposalDeadline slot={selected.proposal} expired={replacementExpired} />
                 </section>
               </div>
             )}
           </>
         )}
         <div className="d-grid d-sm-flex gap-2 mt-3">
-          <button type="submit" className="btn btn-primary" disabled={!selected}>Confirm reschedule</button>
+          <button type="submit" className="btn btn-primary" disabled={!selected || replacementExpired}>Confirm reschedule</button>
           <button type="button" className="btn btn-outline-secondary" onClick={close}>Keep appointment</button>
         </div>
       </fieldset>

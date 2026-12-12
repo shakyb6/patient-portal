@@ -68,7 +68,7 @@ public class PatientAppointmentResponses {
                     id -> rooms.findById(id).map(Room::getName)).orElse("Assigned room");
             return new PatientProposal(proposal.timeSlot().startTime(), proposal.timeSlot().endTime(),
                     proposal.facilityId(), proposal.doctorId(), proposal.nurseId(),
-                    facilityName, doctorName, nurseName, roomName);
+                    facilityName, doctorName, nurseName, roomName, proposal.holdExpiresAt());
         };
     }
 
