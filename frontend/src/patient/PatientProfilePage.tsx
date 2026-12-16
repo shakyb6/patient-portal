@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { PageHeading } from '../components/PortalUi'
 import type { FormEvent } from 'react'
 import { formText, patientPaths, updateContact } from './patientResources'
 import type { PatientProfile } from './patientResources'
@@ -92,7 +93,7 @@ export function PatientProfilePage() {
 
   return (
     <section className="portal-surface">
-      <h1>Profile</h1>
+      <PageHeading title="Profile" />
       <PatientResourceStatus {...resource} />
       {profile && (
         <>

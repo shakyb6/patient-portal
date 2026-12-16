@@ -1,5 +1,5 @@
 .dashboard-welcome {
-  background: linear-gradient(115deg, #143b41, #00665d);
+  background: #07584f;
   color: #fff;
 }
 
@@ -11,6 +11,7 @@
 .dashboard-panel {
   --bs-card-bg: #fff;
   --bs-card-border-color: var(--portal-border);
+  --bs-card-border-radius: var(--portal-radius);
 }
 
 .dashboard-summary > a {

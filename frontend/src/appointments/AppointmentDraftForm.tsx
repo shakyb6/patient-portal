@@ -1,9 +1,9 @@
-import { useRef, useState } from 'react'
+import { cloneElement, isValidElement, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { usePatientResource } from '../patient/usePatientResource'
 import { usesTriage, visitTypes } from './appointmentRequests'
 import type {
-  AppointmentRequest, ClinicalContext, Consent, DraftFields, Intake, Preferences, VisitType,
+  AppointmentRequest, ClinicalContext, Consent, DraftFields, Intake, Preferences, ValidationError, VisitType,
 } from './appointmentRequests'
 
 const emptyIntake: Intake = { visitType: null, reasonForVisit: null, symptoms: null, symptomDuration: null }
@@ -37,11 +37,21 @@ function savedTimePreference(preferences: Preferences | null): TimePreference {
   return preset ?? 'custom'
 }
 
-function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+function Field({ id, label, error, children }: { id: string; label: string; error?: string; children: ReactNode }) {
+  const [edited, setEdited] = useState(false)
+  const message = edited ? undefined : error
+  const errorId = `${id}-correction`
+  const control = message && isValidElement<{ 'aria-describedby'?: string; 'aria-invalid'?: boolean }>(children)
+    ? cloneElement(children, {
+      'aria-invalid': true,
+      'aria-describedby': [children.props['aria-describedby'], errorId].filter(Boolean).join(' '),
+    })
+    : children
   return (
-    <div>
+    <div onChange={message ? () => setEdited(true) : undefined}>
       <label htmlFor={id} className="form-label">{label}</label>
-      {children}
+      {control}
+      {message && <p id={errorId} className="small text-danger mt-1 mb-0">{message}</p>}
     </div>
   )
 }
@@ -78,14 +88,15 @@ function ResourcePreference<T>({ id, label, anyLabel, path, value, option, onCha
   )
 }
 
-function BooleanField({ id, label, value, onChange }: {
+function BooleanField({ id, label, value, error, onChange }: {
   id: string
   label: string
   value: boolean | null
+  error?: string
   onChange: (value: boolean | null) => void
 }) {
   return (
-    <Field id={id} label={label}>
+    <Field id={id} label={label} error={error}>
       <select id={id} className="form-select" value={value === null ? '' : String(value)}
         onChange={(event) => onChange(event.target.value === '' ? null : event.target.value === 'true')}>
         <option value="">Unanswered</option>
@@ -132,9 +143,10 @@ export function EmergencyGuidance({ message }: { message?: string }) {
   return <p className="alert alert-warning mb-0">If you need emergency care, seek emergency assistance now. Do not wait for a portal appointment.</p>
 }
 
-export function AppointmentDraftForm({ request, busy, onSave }: {
+export function AppointmentDraftForm({ request, busy, corrections, onSave }: {
   request: AppointmentRequest
   busy: boolean
+  corrections: ValidationError[]
   onSave: (draft: DraftFields, submit: boolean) => void
 }) {
   const [draft, setDraft] = useState<DraftFields>(() => ({
@@ -152,22 +164,23 @@ export function AppointmentDraftForm({ request, busy, onSave }: {
   const preferences = draft.preferences ?? emptyPreferences
   const consent = draft.triageConsent ?? emptyConsent
   const symptomBased = usesTriage(intake.visitType)
+  const correction = (field: string) => corrections.find((item) => item.field === field)?.message
   const clinicalFields = (
     <div className="row g-3">
       <div className="col-md-8">
-        <Field id="symptoms" label="Symptoms">
+        <Field id="symptoms" label="Symptoms" error={correction('symptoms')}>
           <textarea id="symptoms" className="form-control" rows={2} value={intake.symptoms ?? ''}
             onChange={(event) => changeIntake({ symptoms: event.target.value || null })} />
         </Field>
       </div>
       <div className="col-md-4">
-        <Field id="symptomDuration" label="Symptom duration">
+        <Field id="symptomDuration" label="Symptom duration" error={correction('symptomDuration')}>
           <input id="symptomDuration" className="form-control" value={intake.symptomDuration ?? ''}
             onChange={(event) => changeIntake({ symptomDuration: event.target.value || null })} />
         </Field>
       </div>
       <div className="col-md-4">
-        <Field id="age" label="Age">
+        <Field id="age" label="Age" error={correction('age')}>
           <input id="age" className="form-control" type="number" min={0} max={2147483647} step={1}
             value={clinical.age ?? ''} onChange={(event) => changeClinical({
               age: event.target.value === '' ? null : event.target.valueAsNumber,
@@ -175,11 +188,12 @@ export function AppointmentDraftForm({ request, busy, onSave }: {
         </Field>
       </div>
       <div className="col-md-4">
-        <BooleanField id="pregnant" label="Pregnant" value={clinical.pregnant}
+        <BooleanField id="pregnant" label="Pregnant" value={clinical.pregnant} error={correction('pregnant')}
           onChange={(pregnant) => changeClinical({ pregnant })} />
       </div>
       <div className="col-md-4">
         <BooleanField id="takingMedication" label="Currently taking medication" value={clinical.takingMedication}
+          error={correction('takingMedication')}
           onChange={(takingMedication) => changeClinical({ takingMedication })} />
       </div>
       <div className="col-md-4">
@@ -240,11 +254,11 @@ export function AppointmentDraftForm({ request, busy, onSave }: {
   return (
     <form onSubmit={save} aria-busy={busy}>
       <fieldset disabled={busy} className="d-grid gap-4">
-        <section aria-labelledby="visit-title" className="border-top pt-4">
+        <section aria-labelledby="visit-title" className="portal-section">
           <h2 id="visit-title" className="h5 mb-3">Visit details</h2>
           <div className="row g-3">
             <div className="col-md-4">
-              <Field id="visitType" label="Visit type">
+              <Field id="visitType" label="Visit type" error={correction('visitType')}>
                 <select id="visitType" className="form-select" value={intake.visitType ?? ''}
                   onChange={(event) => changeIntake({ visitType: (event.target.value as VisitType) || null })}>
                   <option value="">Select a visit type</option>
@@ -253,7 +267,7 @@ export function AppointmentDraftForm({ request, busy, onSave }: {
               </Field>
             </div>
             <div className="col-md-8">
-              <Field id="reasonForVisit" label="Reason for your visit">
+              <Field id="reasonForVisit" label="Reason for your visit" error={correction('reasonForVisit')}>
                 <textarea id="reasonForVisit" className="form-control" rows={2} value={intake.reasonForVisit ?? ''}
                   onChange={(event) => changeIntake({ reasonForVisit: event.target.value || null })} />
               </Field>
@@ -262,26 +276,26 @@ export function AppointmentDraftForm({ request, busy, onSave }: {
         </section>
         {symptomBased && <EmergencyGuidance />}
         {symptomBased ? (
-          <section aria-labelledby="clinical-title" className="border-top pt-4">
+          <section aria-labelledby="clinical-title" className="portal-section">
             <h2 id="clinical-title" className="h5 mb-2">Clinical information</h2>
             <p className="text-body-secondary">Provide your age and medication status before submitting.</p>
             {clinicalFields}
           </section>
         ) : (
           <details open={Boolean(request.clinicalContext || request.intake?.symptoms || request.intake?.symptomDuration)}
-            className="border-top pt-4">
+            className="portal-section">
             <summary className="fw-semibold">Symptoms and clinical information (optional)</summary>
             <div className="mt-3">{clinicalFields}</div>
           </details>
         )}
-        <section aria-labelledby="preferences-title" className="border-top pt-4">
+        <section aria-labelledby="preferences-title" className="portal-section">
           <h2 id="preferences-title" className="h5 mb-2">Preferred appointment time</h2>
           <p className="text-body-secondary" id="preferredTime-help">
             Use clinic-local time. For same-day requests, choose a time window that starts in the future.
           </p>
           <div className="row g-3">
             <div className="col-sm-6">
-              <Field id="preferredDate" label="Preferred date">
+              <Field id="preferredDate" label="Preferred date" error={correction('preferredDate')}>
                 <input id="preferredDate" className="form-control" type="date" value={preferences.preferredDate ?? ''}
                   onChange={(event) => changePreferences({ preferredDate: event.target.value || null })} />
               </Field>
@@ -299,14 +313,14 @@ export function AppointmentDraftForm({ request, busy, onSave }: {
             {timePreference === 'custom' && (
               <>
                 <div className="col-sm-6">
-                  <Field id="preferredStartTime" label="Available from">
+                  <Field id="preferredStartTime" label="Available from" error={correction('preferredStartTime')}>
                     <input id="preferredStartTime" className="form-control" type="time"
                       value={preferences.preferredStartTime?.slice(0, 5) ?? ''}
                       onChange={(event) => changePreferences({ preferredStartTime: event.target.value || null })} />
                   </Field>
                 </div>
                 <div className="col-sm-6">
-                  <Field id="preferredEndTime" label="Available to">
+                  <Field id="preferredEndTime" label="Available to" error={correction('preferredEndTime')}>
                     <input id="preferredEndTime" className="form-control" type="time"
                       value={preferences.preferredEndTime?.slice(0, 5) ?? ''}
                       onChange={(event) => changePreferences({ preferredEndTime: event.target.value || null })} />
@@ -316,7 +330,7 @@ export function AppointmentDraftForm({ request, busy, onSave }: {
             )}
           </div>
         </section>
-        <section aria-labelledby="resource-preferences-title" className="border-top pt-4">
+        <section aria-labelledby="resource-preferences-title" className="portal-section">
           <h2 id="resource-preferences-title" className="h5 mb-2">Care preferences</h2>
           <p className="text-body-secondary">The clinic proposes an appointment based on availability.</p>
           <div className="row g-3">
@@ -338,7 +352,7 @@ export function AppointmentDraftForm({ request, busy, onSave }: {
             )}
           </div>
         </section>
-        <section aria-labelledby="confirmation-title" className="border-top pt-4">
+        <section aria-labelledby="confirmation-title" className="portal-section">
           <h2 id="confirmation-title" className="h5 mb-3">Confirmation and consent</h2>
           <div className="form-check">
             <input id="informationConfirmed" className="form-check-input" type="checkbox"
@@ -351,7 +365,7 @@ export function AppointmentDraftForm({ request, busy, onSave }: {
           {symptomBased && (
             <div className="mt-3">
               <BooleanField id="automatedTriageAccepted" label="Do you consent to automated urgency assessment?"
-                value={consent.automatedTriageAccepted}
+                value={consent.automatedTriageAccepted} error={correction('automatedTriageAccepted')}
                 onChange={(automatedTriageAccepted) => changeConsent({ automatedTriageAccepted })} />
             </div>
           )}

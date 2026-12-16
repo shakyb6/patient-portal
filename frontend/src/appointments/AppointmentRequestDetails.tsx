@@ -4,7 +4,6 @@ import { appointmentSlotLabel, clinicDate, clinicDateTime, clinicTime } from './
 import { appointmentPath, usesTriage, visitTypes } from './appointmentRequests'
 import type { AppointmentRequest, AppointmentSlot, ProposalAction, ValidationError } from './appointmentRequests'
 import { EmergencyGuidance } from './AppointmentDraftForm'
-import { useProposalExpiry } from './useProposalExpiry'
 
 export function ValidationSummary({ errors }: { errors: ValidationError[] }) {
   const summary = useRef<HTMLElement>(null)
@@ -50,15 +49,15 @@ export function SlotDetails({ slot }: { slot: AppointmentSlot }) {
   )
 }
 
-export function ProposalOptions({ request, busy, respond }: {
+export function ProposalOptions({ request, busy, expired, respond }: {
   request: AppointmentRequest
   busy: boolean
+  expired: boolean
   respond: (action: ProposalAction) => void
 }) {
-  const expired = useProposalExpiry(request.proposal?.holdExpiresAt)
   if (request.status === 'AWAITING_PATIENT_RESPONSE' && request.proposal) {
     return (
-      <section className="border rounded-3 p-3 p-md-4 mb-4" aria-labelledby="proposal-title">
+      <section className="portal-section mb-4" aria-labelledby="proposal-title">
         <h2 id="proposal-title" className="h5">Proposed appointment</h2>
         <SlotDetails slot={request.proposal} />
         <ProposalDeadline slot={request.proposal} expired={expired} />
@@ -119,7 +118,7 @@ export function BookingDetails({ request, originalId, detailPath = appointmentPa
   ].filter((date) => date.value)
 
   return (
-    <section className="border rounded-3 p-3 p-md-4 mb-4" aria-labelledby="booking-title">
+    <section className="portal-section mb-4" aria-labelledby="booking-title">
       <h2 id="booking-title" className="h5">Booked appointment</h2>
       <p>Booking number <strong className="text-break">{booking.appointmentNumber}</strong></p>
       <SlotDetails slot={booking.slot} />

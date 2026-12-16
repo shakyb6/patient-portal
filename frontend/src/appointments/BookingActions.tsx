@@ -193,7 +193,7 @@ export function BookingActions({ request, busy, onCancel, onReschedule }: {
   if (!upcoming) return null
 
   return (
-    <section className="mb-4" aria-labelledby="booking-actions-title">
+    <section className="portal-section mb-4" aria-labelledby="booking-actions-title">
       <h2 id="booking-actions-title" className="h5" tabIndex={-1} ref={heading}>Manage appointment</h2>
       {mode === null && (
         <div className="d-grid d-sm-flex gap-2">

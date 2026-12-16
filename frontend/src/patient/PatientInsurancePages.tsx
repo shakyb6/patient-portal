@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { EmptyState, PageHeading, StatusBadge } from '../components/PortalUi'
 import { PatientResourceStatus } from './PatientResourceStatus'
 import { RecordField, RecordRow } from './PatientRecordFields'
 import { formText, formatInstant, insuranceLabels, patientPaths, recordPath, submitInsurance } from './patientResources'
@@ -25,7 +26,7 @@ function InsuranceForm({ close, onCreated }: { close: () => void; onCreated: (id
   }
 
   return (
-    <form className="border rounded-3 p-3 mb-4" onSubmit={submit} aria-busy={pending} autoComplete="off">
+    <form className="portal-section mb-4" onSubmit={submit} aria-busy={pending} autoComplete="off">
       <fieldset disabled={pending}>
         <legend className="h5 mb-3">New insurance submission</legend>
         {error && <p className="alert alert-danger" role="alert">{error}</p>}
@@ -61,20 +62,21 @@ export function PatientInsurancePage() {
 
   return (
     <>
-      <div className="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-3">
-        <h1 className="mb-0">Insurance</h1>
-        {!showForm && <button className="btn btn-primary" type="button" onClick={() => setShowForm(true)}>New submission</button>}
-      </div>
+      <PageHeading title="Insurance" actions={!showForm && (
+        <button className="btn btn-primary" type="button" onClick={() => setShowForm(true)}>New submission</button>
+      )} />
       {showForm && <InsuranceForm close={() => setShowForm(false)} onCreated={(id) =>
         void navigate(recordPath(patientPaths.insurance, id), { state: { submitted: true } })} />}
       <PatientResourceStatus {...resource} />
-      {resource.data?.length === 0 && <p className="text-body-secondary">You have no insurance submissions yet.</p>}
+      {resource.data?.length === 0 && <EmptyState title="You have no insurance submissions yet." />}
       {!!resource.data?.length && (
         <ul className="list-group list-group-flush">
           {resource.data.map((item) => (
             <RecordRow key={item.insuranceId} title={item.insurerName} to={recordPath(patientPaths.insurance, item.insuranceId)}>
               <div className="d-flex align-items-center flex-wrap gap-2">
-                <span className="badge text-bg-light border">{insuranceLabels[item.status]}</span>
+                <StatusBadge tone={item.status === 'VERIFIED' ? 'success' : item.status === 'REJECTED' ? 'danger' : 'attention'}>
+                  {insuranceLabels[item.status]}
+                </StatusBadge>
                 <span className="text-body-secondary">Submitted {formatInstant(item.submittedAt)}</span>
               </div>
             </RecordRow>

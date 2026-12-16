@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink } from 'react-router-dom'
-import { appointmentSlotLabel, appointmentStatus } from './appointmentDisplay'
+import { appointmentSlotLabel } from './appointmentDisplay'
+import { AppointmentStatus } from './AppointmentStatus'
+import { EmptyState, PageHeading, ResourceStatus } from '../components/PortalUi'
 import { appointmentError, appointmentPath, appointmentRequests, bookingPaths, visitTypes } from './appointmentRequests'
 import type { AppointmentRequest, BookingList } from './appointmentRequests'
 
@@ -21,26 +23,18 @@ export function AppointmentBookingsPage({ view }: { view: BookingList }) {
 
   return (
     <section className="portal-surface">
-      <h1>My appointments</h1>
+      <PageHeading title="My appointments" />
       <nav className="nav nav-tabs mt-3 mb-4" aria-label="Booking views">
         <NavLink className="nav-link" to={bookingPaths.upcoming} end>Upcoming</NavLink>
         <NavLink className="nav-link" to={bookingPaths.history} end>History</NavLink>
       </nav>
       <h2 className="h5">{view === 'upcoming' ? 'Upcoming appointments' : 'Appointment history'}</h2>
-      {error && (
-        <div className="alert alert-danger">
-          <p role="alert">{error}</p>
-          <button type="button" className="btn btn-outline-secondary" onClick={() => {
-            setError('')
-            setLoadAttempt((attempt) => attempt + 1)
-          }}>Retry loading appointments</button>
-        </div>
-      )}
-      {!bookings && !error && <p role="status">Loading appointments…</p>}
+      <ResourceStatus loading={!bookings && !error} error={error} loadingLabel="Loading appointments…" retry={() => {
+        setError('')
+        setLoadAttempt((attempt) => attempt + 1)
+      }} />
       {bookings?.length === 0 && (
-        <p className="text-body-secondary mb-0">
-          {view === 'upcoming' ? 'You have no upcoming appointments.' : 'You have no appointments in your history.'}
-        </p>
+        <EmptyState title={view === 'upcoming' ? 'You have no upcoming appointments.' : 'You have no appointments in your history.'} />
       )}
       {bookings && bookings.length > 0 && (
         <ul className="list-group list-group-flush">
@@ -58,7 +52,7 @@ export function AppointmentBookingsPage({ view }: { view: BookingList }) {
                     </>
                   )}
                 </div>
-                <span className="badge text-bg-light border">{appointmentStatus(status)}</span>
+                <AppointmentStatus status={status} />
               </div>
             </li>
           ))}

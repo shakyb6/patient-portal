@@ -1,19 +1,8 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { test } from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
 import react from '@vitejs/plugin-react'
 import { createServer } from 'vite'
-
-const browser = process.env.CHROME_BIN ?? [
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  '/usr/bin/chromium',
-  '/usr/bin/google-chrome',
-].find(existsSync)
+import { openBrowser, until } from './browser.mjs'
 
 const key = 'patient-portal.accessToken'
 const storedToken = `sessionStorage.getItem(${JSON.stringify(key)})`
@@ -24,66 +13,13 @@ function token(expiresIn = 900) {
   return `${encode({ alg: 'HS256' })}.${encode({ exp: Math.floor(Date.now() / 1000) + expiresIn })}.fixture`
 }
 
-async function until(check, description) {
-  for (let attempt = 0; attempt < 200; attempt++) {
-    const result = await check()
-    if (result) return result
-    await delay(50)
-  }
-  throw new Error(`Timed out waiting for ${description}`)
-}
-
 function deferred() {
   let resolve
   const promise = new Promise((done) => { resolve = done })
   return { promise, resolve }
 }
 
-async function connectBrowser(profile) {
-  const debuggerUrl = await until(async () => {
-    try {
-      const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0].trim()
-      const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
-      return targets.find((target) => target.type === 'page')?.webSocketDebuggerUrl
-    } catch {
-      return undefined
-    }
-  }, 'Chromium debugging endpoint')
-  const socket = new WebSocket(debuggerUrl)
-  await new Promise((resolve, reject) => {
-    socket.addEventListener('open', resolve, { once: true })
-    socket.addEventListener('error', reject, { once: true })
-  })
-  let requestId = 0
-  const pending = new Map()
-  socket.addEventListener('message', ({ data }) => {
-    const { id, result, error } = JSON.parse(data)
-    const callbacks = pending.get(id)
-    if (!callbacks) return
-    pending.delete(id)
-    if (error) callbacks.reject(new Error(error.message))
-    else callbacks.resolve(result)
-  })
-  function send(method, params = {}) {
-    return new Promise((resolve, reject) => {
-      const id = ++requestId
-      pending.set(id, { resolve, reject })
-      socket.send(JSON.stringify({ id, method, params }))
-    })
-  }
-  return {
-    send,
-    close: () => socket.close(),
-    async evaluate(expression) {
-      const result = await send('Runtime.evaluate', { expression, returnByValue: true })
-      if (result.exceptionDetails) throw new Error(result.result.description ?? result.exceptionDetails.text)
-      return result.result.value
-    },
-  }
-}
-
 test('tab authentication survives reload and enforces role, expiry, logout, and 401', { timeout: 60_000 }, async () => {
-  assert.ok(browser, 'Set CHROME_BIN to a Chromium browser executable')
   let issuedToken = token()
   let roles = patient.roles
   let meStatus = 200
@@ -119,17 +55,11 @@ test('tab authentication survives reload and enforces role, expiry, logout, and 
       },
     }],
   })
-  const profile = mkdtempSync(join(tmpdir(), 'portal-auth-'))
-  let child
   let page
   try {
     await server.listen()
     const origin = `http://127.0.0.1:${server.httpServer.address().port}`
-    child = spawn(browser, [
-      '--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0',
-      `--user-data-dir=${profile}`, 'about:blank',
-    ], { windowsHide: true, stdio: 'ignore' })
-    page = await connectBrowser(profile)
+    page = await openBrowser()
     const navigate = (path) => page.send('Page.navigate', { url: origin + path })
     const heading = (text) => until(() => page.evaluate(
       `document.querySelector('h1')?.textContent === ${JSON.stringify(text)}`), text)
@@ -218,13 +148,7 @@ test('tab authentication survives reload and enforces role, expiry, logout, and 
     assert.match(await page.evaluate('document.querySelector("[role=status]").textContent'), /session expired/)
   } finally {
     gate?.resolve()
-    page?.close()
-    if (child?.exitCode === null && child.signalCode === null) {
-      const exited = new Promise((resolve) => child.once('exit', resolve))
-      child.kill()
-      await exited
-    }
+    await page?.close()
     await server.close()
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
 })

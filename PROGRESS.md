@@ -3,6 +3,22 @@
 
 # Patient Portal Progress
 
+## Patient notification design
+
+- The full feed and dashboard preview share notification cards with event icons, timestamps, and links to the related appointment or insurance submission. The full feed distinguishes clinic appointment time from the notification timestamp and shows pagination when there is another page to navigate to. The existing notification API, ordering, and access rules are preserved.
+- Frontend lint and the production build passed. The headless browser checked the dashboard preview, 320px and desktop layouts, appointment and insurance links, pagination, refresh, retry, and the empty state with synthetic data.
+
+## Patient appointment navigation highlight
+
+- The Upcoming and History pages highlight only My appointments. The browser regression reproduced the duplicate highlight on the previous bundle and passed after the fix. Frontend lint and production build also passed.
+
+## Patient and staff portal redesign verified on 2026-12-16
+
+- Both portals use a shared Bootstrap visual system, role-aware desktop and mobile navigation, consistent status indicators, and reusable loading, retry, and empty states. Patient home starts a draft directly and gives the next booking and pending actions priority. Request details show progress, preserve proposal deadlines and emergency guidance, and link supported server errors to the relevant inputs when a draft is reopened.
+- Staff monitoring now shows priority counts, a compact filter form, and a responsive table with patient and resource details. Returning from an appointment restores the previous search, filters, and page. The shared styles also cover insurance review and administrator reminders.
+- Browser traces from the previous and final production builds both recorded five dashboard reads for patient home and two for staff home. Reapplying an unchanged staff filter sent zero result reads in both builds. After a successful reschedule, original-booking reads decreased from one to zero. After recording attendance, triage reads decreased from one to zero. The existing detail reload and uncertainty and conflict recovery still use live reads.
+- Frontend lint, production build, and both headless browser suites passed. The portal suite used a local synthetic fixture, including 320px, tablet, and desktop checks, keyboard focus, server field errors, emergency guidance receipt, proposal expiry, rescheduling, staff search and attendance, and administrator role and reminder validation. All 159 targeted Maven appointment, records, and JWT contract tests passed on disposable UTF-8 PostgreSQL with zero failures, errors, or skips. The database-query optimization remains deferred. [Task and verification plan](CURRENT_TASK.md)
+
 ## Frontend session restoration
 
 - Successful patient and staff sign-ins store the access token in tab-scoped `sessionStorage` after checking the account's portal role. On refresh, the frontend waits for `GET /api/auth/me` before opening protected routes and uses the current roles from that response. A temporary verification failure offers retry and sign-out.

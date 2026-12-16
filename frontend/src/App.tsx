@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react'
-import { Link, Navigate, NavLink, Outlet, Route, Routes, matchPath, useLocation } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, Navigate, Outlet, Route, Routes, matchPath, useLocation } from 'react-router-dom'
 import { useAuth } from './auth/authContext'
 import type { Role } from './auth/api'
 import { SignIn } from './auth/SignIn'
@@ -65,6 +65,7 @@ function requestedRoute(path: string) {
     return { portal: insurancePortal, path }
   }
   if (matchPath(appointmentRequestsPath, path) || matchPath(appointmentDetailRoute, path)
+    || matchPath(bookingPaths.upcoming, path) || matchPath(bookingPaths.history, path)
     || matchPath(patientPaths.profile, path) || matchPath(patientPaths.notifications, path) || isPatientRecord(path)) {
     return { portal: patientPortal, path }
   }
@@ -134,49 +135,71 @@ function RequirePortal({ portal }: { portal: Portal }) {
 
 function PortalLayout() {
   const { user, signOut, notice, dismissNotice } = useAuth()
-  const { pathname } = useLocation()
+  const { pathname, state } = useLocation()
   const main = useRef<HTMLElement>(null)
+  const menuButton = useRef<HTMLButtonElement>(null)
+  const [menuPath, setMenuPath] = useState<string | null>(null)
+  const menuOpen = menuPath === pathname
 
   useEffect(() => {
-    main.current?.focus()
+    main.current?.focus({ preventScroll: true })
+    window.scrollTo(0, 0)
   }, [pathname])
 
   if (!user) return null
 
   const availablePortals = portals.filter((portal) => hasAccess(portal, user.roles))
+  const sections = availablePortals.map(({ path, label }) => ({
+    path,
+    label: path === staffPaths.home ? 'Staff dashboard' : label,
+    active: pathname === path || (path === staffPaths.home && !!matchPath(staffAppointmentRoute, pathname)),
+  }))
+  if (hasAccess(insurancePortal, user.roles)) {
+    sections.push({ path: insurancePortal.path, label: insurancePortal.label,
+      active: pathname === insurancePortal.path || !!matchPath(staffInsuranceDetailRoute, pathname) })
+  }
+  if (hasAccess(patientPortal, user.roles)) {
+    const bookingList = !!matchPath(bookingPaths.upcoming, pathname) || !!matchPath(bookingPaths.history, pathname)
+    const appointmentDetail = !bookingList && !!matchPath(appointmentDetailRoute, pathname)
+    sections.push(
+      { path: bookingPaths.upcoming, label: 'My appointments', active: bookingList || (appointmentDetail && !!state?.bookingView) },
+      { path: appointmentRequestsPath, label: 'Appointment requests', active: pathname === appointmentRequestsPath
+        || (appointmentDetail && !state?.bookingView) },
+      { path: patientPaths.profile, label: 'Profile', active: pathname === patientPaths.profile },
+      { path: patientPaths.insurance, label: 'Records', active: isPatientRecord(pathname) },
+      { path: patientPaths.notifications, label: 'Notifications', active: pathname === patientPaths.notifications },
+    )
+  }
   return (
-    <>
+    <div className="portal-shell">
       <a className="visually-hidden-focusable skip-link" href="#main-content">Skip to main content</a>
       <header className="portal-header">
-        <div className="container d-flex align-items-center justify-content-between gap-3 py-3">
+        <div className="portal-topbar">
           <Brand />
-          <button className="btn btn-outline-secondary btn-sm text-nowrap" onClick={signOut}>
-            Sign out
-          </button>
+          <div className="d-flex gap-2">
+            <button ref={menuButton} className="btn btn-outline-secondary btn-sm portal-menu-toggle" type="button"
+              aria-expanded={menuOpen} aria-controls="portal-navigation"
+              onClick={() => setMenuPath(menuOpen ? null : pathname)}>Menu</button>
+            <button className="btn btn-outline-secondary btn-sm text-nowrap" type="button" onClick={signOut}>Sign out</button>
+          </div>
         </div>
-        {availablePortals.length > 0 && (
-          <nav className="container d-flex flex-wrap column-gap-4" aria-label="Portal sections">
-            {availablePortals.map(({ path, label }) => (
-              <NavLink className="portal-nav-link" key={path} to={path} end>{label}</NavLink>
-            ))}
-            {hasAccess(insurancePortal, user.roles) && (
-              <NavLink className="portal-nav-link" to={insurancePortal.path}>{insurancePortal.label}</NavLink>
-            )}
-            {hasAccess(patientPortal, user.roles) && (
-              <>
-                <NavLink className={({ isActive }) => isActive || matchPath(bookingPaths.history, pathname)
-                  ? 'portal-nav-link active' : 'portal-nav-link'} to={bookingPaths.upcoming} end>My appointments</NavLink>
-                <NavLink className="portal-nav-link" to={appointmentRequestsPath} end>Appointment requests</NavLink>
-                <NavLink className="portal-nav-link" to={patientPaths.profile} end>Profile</NavLink>
-                <NavLink className={() => isPatientRecord(pathname) ? 'portal-nav-link active' : 'portal-nav-link'}
-                  to={patientPaths.insurance} end>Records</NavLink>
-                <NavLink className="portal-nav-link" to={patientPaths.notifications} end>Notifications</NavLink>
-              </>
-            )}
-          </nav>
-        )}
       </header>
-      <main className="container portal-main" id="main-content" tabIndex={-1} ref={main}>
+      <nav className={`portal-sidebar${menuOpen ? ' is-open' : ''}`} id="portal-navigation" aria-label="Portal sections"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && menuOpen) {
+            setMenuPath(null)
+            menuButton.current?.focus()
+          }
+        }}>
+        {sections.map(({ path, label, active }) => (
+          <Link className="portal-nav-link" key={path} to={path} aria-current={active ? 'location' : undefined}
+            onClick={() => {
+              setMenuPath(null)
+              if (pathname === path) main.current?.focus({ preventScroll: true })
+            }}>{label}</Link>
+        ))}
+      </nav>
+      <main className="portal-main" id="main-content" tabIndex={-1} ref={main}>
         {notice && (
           <div className="alert alert-warning d-flex align-items-start justify-content-between gap-3">
             <span role="alert">{notice}</span>
@@ -185,7 +208,7 @@ function PortalLayout() {
         )}
         <Outlet />
       </main>
-    </>
+    </div>
   )
 }
 

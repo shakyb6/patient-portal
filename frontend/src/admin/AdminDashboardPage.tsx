@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { isAxiosError } from 'axios'
 import { Link } from 'react-router-dom'
 import { api } from '../auth/api'
+import { PageHeading } from '../components/PortalUi'
 import { PatientResourceStatus } from '../patient/PatientResourceStatus'
 import { usePatientResource } from '../patient/usePatientResource'
 import { usePatientWrite } from '../patient/usePatientWrite'
@@ -62,7 +63,7 @@ function ReminderSettingsCard() {
   }
 
   return (
-    <section className="card bg-white h-100 rounded-4 shadow-sm" aria-labelledby="reminder-settings-title">
+    <section className="portal-section h-100" aria-labelledby="reminder-settings-title">
       <div className="card-body p-4">
         <h2 id="reminder-settings-title" className="h5 mb-3">Reminder settings</h2>
         {saved && <p className="alert alert-success" role="status">Reminder settings saved.</p>}
@@ -107,13 +108,13 @@ function ReminderSettingsCard() {
 export function AdminDashboardPage() {
   return (
     <div className="portal-surface">
-      <h1 className="mb-4">Administrator dashboard</h1>
+      <PageHeading title="Administrator dashboard" />
       <div className="row g-4">
         <div className="col-lg-8">
           <ReminderSettingsCard />
         </div>
         <div className="col-lg-4">
-          <section className="card bg-white h-100 rounded-4 shadow-sm" aria-labelledby="appointment-monitoring-title">
+          <section className="portal-section h-100" aria-labelledby="appointment-monitoring-title">
             <div className="card-body p-4">
               <h2 id="appointment-monitoring-title" className="h5 mb-3">Appointment monitoring</h2>
               <p>View recent appointments, search requests, and open appointment details.</p>

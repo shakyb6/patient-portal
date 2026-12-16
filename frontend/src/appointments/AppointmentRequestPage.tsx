@@ -4,9 +4,10 @@ import { AppointmentDraftForm, EmergencyGuidance } from './AppointmentDraftForm'
 import { BookingDetails, ProposalOptions, SavedRequest, ValidationSummary } from './AppointmentRequestDetails'
 import { BookingActions } from './BookingActions'
 import { DeleteDraftAction } from './DeleteDraftAction'
-import { appointmentStatus } from './appointmentDisplay'
+import { AppointmentStatus, RequestProgress } from './AppointmentStatus'
+import { useProposalExpiry } from './useProposalExpiry'
 import { appointmentError, appointmentHttpStatus, appointmentPath, appointmentRequests, appointmentRequestsPath, bookingPaths } from './appointmentRequests'
-import type { AppointmentRequest, DraftFields } from './appointmentRequests'
+import type { AppointmentRequest, DraftFields, ValidationError } from './appointmentRequests'
 
 type BookingChange = { action: 'cancel' } | { action: 'reschedule'; replacementId: string }
 
@@ -39,6 +40,7 @@ function AppointmentRequestScreen({ id }: { id: string }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [reviewVersion, setReviewVersion] = useState(0)
+  const [corrections, setCorrections] = useState<ValidationError[]>([])
   const scope = useRef<AbortController | null>(null)
   const writing = useRef(false)
   const recoveryReplacement = useRef<string | undefined>(undefined)
@@ -88,13 +90,10 @@ function AppointmentRequestScreen({ id }: { id: string }) {
       const result = await mutate(active.signal)
       if (active.signal.aborted) return
       if (bookingChange?.action === 'reschedule') {
-        // The returned replacement confirms the swap, even if refreshing the original fails.
-        await refreshDetails(id, active.signal, setRequest).catch(() => undefined)
-        if (!active.signal.aborted) {
-          void navigate(appointmentPath(result.appointmentId), {
-            state: { rescheduled: true, originalAppointmentId: result.originalAppointmentId },
-          })
-        }
+        // The returned replacement confirms the swap. The destination reads its saved details.
+        void navigate(appointmentPath(result.appointmentId), {
+          state: { rescheduled: true, bookingView: 'upcoming', originalAppointmentId: result.originalAppointmentId },
+        })
         return
       }
       setRequest(result)
@@ -129,7 +128,9 @@ function AppointmentRequestScreen({ id }: { id: string }) {
   function save(draft: DraftFields, submit: boolean) {
     void write(async (signal) => {
       const saved = await appointmentRequests.save(id, draft)
-      if (!submit || signal.aborted) return saved
+      if (signal.aborted) return saved
+      setCorrections([])
+      if (!submit) return saved
       setRequest(saved)
       return appointmentRequests.changeStatus(id, 'submit')
     }, submit ? '' : 'Draft saved.')
@@ -179,6 +180,7 @@ function AppointmentRequestScreen({ id }: { id: string }) {
   }
 
   const busy = loading || pending || needsRefresh
+  const proposalExpired = useProposalExpiry(request?.proposal?.holdExpiresAt)
   const originalId = request?.originalAppointmentId
     ?? (typeof state?.originalAppointmentId === 'string' ? state.originalAppointmentId : undefined)
   return (
@@ -188,7 +190,7 @@ function AppointmentRequestScreen({ id }: { id: string }) {
       <h1 className="mt-3">{request?.booking ? 'Appointment details' : 'Appointment request'}</h1>
       {request && (
         <div className="d-flex flex-wrap align-items-center gap-2 mb-4">
-          <span className="badge text-bg-light border">{appointmentStatus(request.status)}</span>
+          <AppointmentStatus status={request.status} />
           {request.requestReference && <span className="text-body-secondary text-break">Reference {request.requestReference}</span>}
         </div>
       )}
@@ -205,9 +207,10 @@ function AppointmentRequestScreen({ id }: { id: string }) {
         <>
           {request.emergencyGuidance && <SafetyReferralGuidance id={id} message={request.emergencyGuidance.message} />}
           <ValidationSummary errors={request.validationErrors} />
+          <RequestProgress request={request} proposalExpired={proposalExpired} />
           {request.status === 'DRAFT' ? (
             <>
-              <AppointmentDraftForm key={request.updatedAt} request={request} busy={busy} onSave={save} />
+              <AppointmentDraftForm key={request.updatedAt} request={request} busy={busy} corrections={corrections} onSave={save} />
               {request.canDeleteDraft && (
                 <div className="border-top mt-4 pt-3">
                   <DeleteDraftAction key={request.updatedAt} busy={busy} warnAboutEdits
@@ -219,11 +222,15 @@ function AppointmentRequestScreen({ id }: { id: string }) {
             <>
               {request.status === 'INVALID' && (
                 <button type="button" className="btn btn-primary mb-4" disabled={busy}
-                  onClick={() => void write(() => appointmentRequests.changeStatus(id, 'reopen'))}>
+                  onClick={() => void write(async (signal) => {
+                    const draft = await appointmentRequests.changeStatus(id, 'reopen')
+                    if (!signal.aborted) setCorrections(request.validationErrors)
+                    return draft
+                  })}>
                   Reopen draft
                 </button>
               )}
-              <ProposalOptions request={request} busy={busy}
+              <ProposalOptions request={request} busy={busy} expired={proposalExpired}
                 respond={(action) => void write(() => appointmentRequests.respond(request, action))} />
               <BookingDetails request={request} originalId={originalId} />
               {request.status === 'CONFIRMED' && request.booking && (

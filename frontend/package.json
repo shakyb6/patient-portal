@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test:auth": "node tests/auth-session.test.mjs",
+    "test:portals": "node tests/portal-workflows.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

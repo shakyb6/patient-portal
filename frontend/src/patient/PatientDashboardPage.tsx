@@ -1,12 +1,14 @@
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
+import { EmptyState } from '../components/PortalUi'
 import { appointmentSlotLabel } from '../appointments/appointmentDisplay'
-import { appointmentPath, appointmentRequestsPath, bookingPaths, visitTypes } from '../appointments/appointmentRequests'
+import { appointmentPath, appointmentRequests, appointmentRequestsPath, bookingPaths, visitTypes } from '../appointments/appointmentRequests'
 import type { AppointmentRequest, AppointmentSummary } from '../appointments/appointmentRequests'
-import { NotificationLinks } from './PatientNotificationsPage'
+import { NotificationFeed } from './NotificationFeed'
 import { PatientResourceStatus } from './PatientResourceStatus'
-import { formatInstant, insuranceLabels, patientPaths, recordPath } from './patientResources'
+import { insuranceLabels, patientPaths, recordPath } from './patientResources'
 import type { InsuranceSummary, NotificationPage, PatientProfile } from './patientResources'
 import { usePatientResource } from './usePatientResource'
+import { usePatientWrite } from './usePatientWrite'
 import './patientDashboard.css'
 
 const pendingActions = [
@@ -31,7 +33,7 @@ function SummaryCard({ title, value, to, detail, retry }: {
 }) {
   return (
     <div className="col">
-      <div className="card dashboard-summary h-100 rounded-4 shadow-sm">
+      <div className="card dashboard-summary h-100">
         <Link className="card-body p-3 p-xl-4 text-decoration-none" to={to}>
           <div className="d-flex align-items-start justify-content-between gap-2">
             <span className="fw-semibold text-body-secondary">{title}</span>
@@ -51,6 +53,8 @@ function SummaryCard({ title, value, to, detail, retry }: {
 }
 
 export function PatientDashboardPage() {
+  const navigate = useNavigate()
+  const draft = usePatientWrite()
   const profile = usePatientResource<PatientProfile>(patientPaths.profile)
   const upcoming = usePatientResource<AppointmentRequest[]>(bookingPaths.upcoming)
   const requests = usePatientResource<AppointmentSummary[]>(appointmentRequestsPath)
@@ -69,11 +73,15 @@ export function PatientDashboardPage() {
 
   return (
     <div className="patient-dashboard d-grid gap-4">
-      <section className="dashboard-welcome rounded-4 p-4 p-md-5 shadow-sm" aria-labelledby="dashboard-welcome-title">
+      <section className="dashboard-welcome rounded-4 p-4 p-md-5" aria-labelledby="dashboard-welcome-title">
         <div className="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3">
           <h1 className="mb-0 fw-semibold text-break" id="dashboard-welcome-title">{name ? `Welcome, ${name}` : 'Welcome'}</h1>
-          <Link className="btn btn-light fw-semibold px-4 py-2 flex-shrink-0" to={appointmentRequestsPath}>Request Appointment</Link>
+          <button className="btn btn-light fw-semibold px-4 py-2 flex-shrink-0" type="button" disabled={draft.pending}
+            onClick={() => void draft.write(appointmentRequests.create, (saved) => {
+              void navigate(appointmentPath(saved.appointmentId))
+            })}>{draft.pending ? 'Creating draft…' : 'Request Appointment'}</button>
         </div>
+        {draft.error && <p className="alert alert-danger mt-3 mb-0" role="alert">{draft.error}</p>}
         {profile.error && (
           <div className="d-flex flex-wrap align-items-center gap-2 mt-3">
             <span role="alert">Your name could not be loaded.</span>
@@ -82,23 +90,9 @@ export function PatientDashboardPage() {
         )}
       </section>
 
-      <section className="row row-cols-1 row-cols-sm-2 row-cols-xl-4 g-3" aria-label="Dashboard summary">
-        <SummaryCard title="Upcoming appointments" to={bookingPaths.upcoming}
-          value={upcoming.data?.length ?? (upcoming.loading ? 'Loading…' : 'Unavailable')} />
-        <SummaryCard title="Requests needing action" to={appointmentRequestsPath}
-          value={requests.data ? actions.length : requests.loading ? 'Loading…' : 'Unavailable'} />
-        <SummaryCard title="Latest insurance submission"
-          to={latestInsurance ? recordPath(patientPaths.insurance, latestInsurance.insuranceId) : patientPaths.insurance}
-          value={latestInsurance ? insuranceLabels[latestInsurance.status]
-            : insurance.data ? 'No submissions' : insurance.loading ? 'Loading…' : 'Unavailable'}
-          detail={latestInsurance?.insurerName} retry={insurance.error ? insurance.retry : undefined} />
-        <SummaryCard title="Total notifications" to={patientPaths.notifications}
-          value={notifications.data?.totalItems ?? (notifications.loading ? 'Loading…' : 'Unavailable')} />
-      </section>
-
       <div className="row g-4">
         <div className="col-lg-7">
-          <section className="card dashboard-panel h-100 rounded-4 shadow-sm" aria-labelledby="next-appointment-title">
+          <section className="card dashboard-panel h-100" aria-labelledby="next-appointment-title">
             <div className="card-body p-4">
               <h2 className="h5 mb-3" id="next-appointment-title">Next appointment</h2>
               <PatientResourceStatus {...upcoming} />
@@ -109,25 +103,25 @@ export function PatientDashboardPage() {
                   {(nextSlot.facilityName || nextSlot.facilityId) && (
                     <p className="text-body-secondary mb-2 text-break">Facility: {nextSlot.facilityName ?? nextSlot.facilityId}</p>
                   )}
-                  <Link className="d-inline-block mt-2" to={appointmentPath(next.appointmentId)}>View appointment</Link>
+                  <Link className="d-inline-block mt-2" to={appointmentPath(next.appointmentId)}
+                    state={{ bookingView: 'upcoming' }}>View appointment</Link>
                 </>
               )}
               {upcoming.data?.length === 0 && (
-                <>
-                  <p className="text-body-secondary mb-2">You have no upcoming appointments.</p>
+                <EmptyState title="You have no upcoming appointments.">
                   <Link to={appointmentRequestsPath}>Go to appointment requests</Link>
-                </>
+                </EmptyState>
               )}
             </div>
           </section>
         </div>
 
         <div className="col-lg-5">
-          <section className="card dashboard-panel h-100 rounded-4 shadow-sm" aria-labelledby="pending-actions-title">
+          <section className="card dashboard-panel h-100" aria-labelledby="pending-actions-title">
             <div className="card-body p-4">
               <h2 className="h5 mb-3" id="pending-actions-title">Pending actions</h2>
               <PatientResourceStatus {...requests} />
-              {requests.data && actions.length === 0 && <p className="text-body-secondary mb-0">No requests need your attention.</p>}
+              {requests.data && actions.length === 0 && <EmptyState title="No requests need your attention." />}
               {actions.length > 0 && (
                 <ul className="list-group list-group-flush">
                   {actions.slice(0, 3).map(({ request, label }) => {
@@ -153,34 +147,40 @@ export function PatientDashboardPage() {
           </section>
         </div>
 
+      </div>
+
+      <section className="row row-cols-1 row-cols-sm-2 row-cols-xl-4 g-3" aria-label="Dashboard summary">
+        <SummaryCard title="Upcoming appointments" to={bookingPaths.upcoming}
+          value={upcoming.data?.length ?? (upcoming.loading ? 'Loading…' : 'Unavailable')} />
+        <SummaryCard title="Requests needing action" to={appointmentRequestsPath}
+          value={requests.data ? actions.length : requests.loading ? 'Loading…' : 'Unavailable'} />
+        <SummaryCard title="Latest insurance submission"
+          to={latestInsurance ? recordPath(patientPaths.insurance, latestInsurance.insuranceId) : patientPaths.insurance}
+          value={latestInsurance ? insuranceLabels[latestInsurance.status]
+            : insurance.data ? 'No submissions' : insurance.loading ? 'Loading…' : 'Unavailable'}
+          detail={latestInsurance?.insurerName} retry={insurance.error ? insurance.retry : undefined} />
+        <SummaryCard title="Total notifications" to={patientPaths.notifications}
+          value={notifications.data?.totalItems ?? (notifications.loading ? 'Loading…' : 'Unavailable')} />
+      </section>
+
+      <div className="row g-4">
         <div className="col-lg-7">
-          <section className="card dashboard-panel h-100 rounded-4 shadow-sm" aria-labelledby="recent-notifications-title">
+          <section className="card dashboard-panel h-100" aria-labelledby="recent-notifications-title">
             <div className="card-body p-4">
-              <div className="d-flex flex-wrap align-items-baseline justify-content-between gap-2 mb-2">
+              <div className="d-flex flex-wrap align-items-baseline justify-content-between gap-2 mb-3">
                 <h2 className="h5 mb-0" id="recent-notifications-title">Recent notifications</h2>
-                <Link to={patientPaths.notifications}>View all notifications</Link>
+                <Link className="small fw-semibold" to={patientPaths.notifications}>
+                  View all notifications <span aria-hidden="true">→</span>
+                </Link>
               </div>
-              <PatientResourceStatus {...notifications} />
-              {notifications.data?.items.length === 0 && <p className="text-body-secondary mb-0">You have no notifications.</p>}
-              {!!notifications.data?.items.length && (
-                <ul className="list-group list-group-flush">
-                  {notifications.data.items.map((notification) => (
-                    <li className="list-group-item bg-transparent px-0 py-2" key={notification.notificationId}>
-                      <h3 className="h6 mb-1">{notification.title}</h3>
-                      <time className="d-block text-body-secondary small mb-1" dateTime={notification.createdAt}>
-                        {formatInstant(notification.createdAt)}
-                      </time>
-                      <NotificationLinks notification={notification} />
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <PatientResourceStatus {...notifications} loadingLabel="Loading notifications…" />
+              {notifications.data && <NotificationFeed items={notifications.data.items} compact />}
             </div>
           </section>
         </div>
 
         <div className="col-lg-5">
-          <nav className="card dashboard-panel h-100 rounded-4 shadow-sm" aria-labelledby="quick-links-title">
+          <nav className="card dashboard-panel h-100" aria-labelledby="quick-links-title">
             <div className="card-body p-4">
               <h2 className="h5 mb-3" id="quick-links-title">Quick links</h2>
               <ul className="list-group list-group-flush">

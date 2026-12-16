@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { appointmentStatus } from './appointmentDisplay'
+import { AppointmentStatus } from './AppointmentStatus'
+import { EmptyState, PageHeading, ResourceStatus } from '../components/PortalUi'
 import { appointmentError, appointmentHttpStatus, appointmentPath, appointmentRequests, visitTypes } from './appointmentRequests'
 import type { AppointmentSummary } from './appointmentRequests'
 import { DeleteDraftAction } from './DeleteDraftAction'
@@ -83,26 +84,21 @@ export function AppointmentRequestsPage() {
 
   return (
     <section className="portal-surface">
-      <div className="d-flex flex-wrap gap-3 justify-content-between align-items-start mb-3">
-        <h1 className="mb-0">Appointment requests</h1>
+      <PageHeading title="Appointment requests" description="Continue a draft or check the progress of a submitted request." actions={
         <button type="button" className="btn btn-primary" onClick={() => void createDraft()} disabled={busy}>
           {creating ? 'Creating draft…' : 'New request'}
         </button>
-      </div>
+      } />
       {writeError && <p role="alert" className="alert alert-danger">{writeError}</p>}
       {missingDraft && <p role="alert" className="alert alert-warning">This draft is no longer available.</p>}
       {notice && <p role="status" className="alert alert-success">{notice}</p>}
-      {loadError && (
-        <div className="alert alert-danger">
-          <p role="alert">{loadError}</p>
-          <button type="button" className="btn btn-outline-secondary" disabled={busy} onClick={() => {
-            setLoadError('')
-            setLoadAttempt((attempt) => attempt + 1)
-          }}>Retry loading requests</button>
-        </div>
-      )}
-      {!requests && !loadError && <p role="status">Loading appointment requests…</p>}
-      {requests?.length === 0 && <p className="text-body-secondary mb-0">You have no appointment requests yet.</p>}
+      <ResourceStatus loading={!requests && !loadError} error={loadError} loadingLabel="Loading appointment requests…"
+        retryDisabled={busy}
+        retry={() => {
+          setLoadError('')
+          setLoadAttempt((attempt) => attempt + 1)
+        }} />
+      {requests?.length === 0 && <EmptyState title="You have no appointment requests yet." />}
       {requests && requests.length > 0 && (
         <ul className="list-group list-group-flush">
           {requests.map((request) => {
@@ -116,7 +112,7 @@ export function AppointmentRequestsPage() {
                       <span className="d-block text-body-secondary small text-break">{request.requestReference}</span>
                     )}
                   </div>
-                  <span className="badge text-bg-light border">{appointmentStatus(request.status)}</span>
+                  <AppointmentStatus status={request.status} />
                 </div>
                 {request.canDeleteDraft && (
                   <div className="mt-2">

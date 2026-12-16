@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { appointmentHttpStatus } from '../appointments/appointmentRequests'
+import { EmptyState, PageHeading, StatusBadge } from '../components/PortalUi'
 import { RecordField, RecordRow } from '../patient/PatientRecordFields'
 import { PatientResourceStatus } from '../patient/PatientResourceStatus'
 import { formatInstant, formText, insuranceLabels } from '../patient/patientResources'
@@ -17,11 +18,11 @@ export function StaffInsurancePage() {
   const queue = usePatientResource<StaffPage<InsuranceSummary>>(`${staffPaths.insurance}?page=${page}&size=${staffPageSize}`)
   return (
     <section className="portal-surface">
-      <h1>Insurance review</h1>
+      <PageHeading title="Insurance review" />
       <PatientResourceStatus {...queue} />
       {queue.data && (
         <>
-          {queue.data.items.length === 0 && <p className="text-body-secondary">No pending insurance submissions on this page.</p>}
+          {queue.data.items.length === 0 && <EmptyState title="No pending insurance submissions on this page." />}
           {queue.data.items.length > 0 && (
             <ul className="list-group list-group-flush">
               {queue.data.items.map((item) => (
@@ -76,8 +77,12 @@ function InsuranceDetail({ path }: { path: string }) {
 
   return (
     <article className="portal-surface">
-      <Link to={staffPaths.insurance}>Back to insurance review</Link>
-      <h1 className="mt-3">Insurance submission</h1>
+      <Link className="d-inline-block mb-3" to={staffPaths.insurance}>Back to insurance review</Link>
+      <PageHeading title="Insurance submission" actions={submission && (
+        <StatusBadge tone={submission.status === 'VERIFIED' ? 'success' : submission.status === 'REJECTED' ? 'danger' : 'attention'}>
+          {insuranceLabels[submission.status]}
+        </StatusBadge>
+      )} />
       {error && <p className="alert alert-danger" role="alert">{error}</p>}
       {notice && <p className="alert alert-success" role="status">{notice}</p>}
       <PatientResourceStatus {...detail} />
@@ -85,7 +90,6 @@ function InsuranceDetail({ path }: { path: string }) {
         <>
           <dl className="row g-3">
             <div className="col-sm-6"><RecordField label="Insurer">{submission.insurerName}</RecordField></div>
-            <div className="col-sm-6"><RecordField label="Status">{insuranceLabels[submission.status]}</RecordField></div>
             <div className="col-sm-6"><RecordField label="Patient ID">{submission.patientId}</RecordField></div>
             <div className="col-sm-6"><RecordField label="Member number">{submission.memberNumber}</RecordField></div>
             <div className="col-sm-6"><RecordField label="Group number">{submission.groupNumber ?? 'Not provided'}</RecordField></div>
@@ -94,7 +98,7 @@ function InsuranceDetail({ path }: { path: string }) {
             {submission.rejectionReason && <div className="col-12"><RecordField label="Rejection reason">{submission.rejectionReason}</RecordField></div>}
           </dl>
           {submission.status === 'PENDING_REVIEW' && (
-            <form onSubmit={review} className="border-top pt-4" autoComplete="off">
+            <form onSubmit={review} className="portal-section" aria-busy={pending} autoComplete="off">
               <fieldset disabled={pending}>
                 <legend className="h5">Verification decision</legend>
                 <p>Verify the coverage with the insurer before recording a decision.</p>
