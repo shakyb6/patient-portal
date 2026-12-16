@@ -294,7 +294,7 @@ class PostgresAppointmentRepositoryTest {
 
         Appointment submitted = service.submitRequest(owner, appointmentId);
 
-        assertThat(submitted.getStatus()).isEqualTo(AppointmentStatus.VALIDATED);
+        assertThat(submitted.getStatus()).isEqualTo(AppointmentStatus.AWAITING_PROPOSAL);
         assertThat(submitted.getIntake()).isEqualTo(intake);
         assertThat(submitted.getClinicalContext()).isEqualTo(clinical);
         assertThat(submitted.getResourceRequirements()).isNull();
@@ -302,10 +302,6 @@ class PostgresAppointmentRepositoryTest {
         LocalDateTime time = submitted.getUpdatedAt();
         assertThatThrownBy(() -> submitted.startTriage(time)).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> submitted.referToClinicalStaff(time)).isInstanceOf(IllegalStateException.class);
-        submitted.markReadyForProposal(time);
-        assertThat(submitted.getStatus()).isEqualTo(AppointmentStatus.AWAITING_PROPOSAL);
-        repository.save(submitted);
-        assertRoundTrip(submitted);
     }
 
     @ParameterizedTest

@@ -1,6 +1,7 @@
 package com.patientportal.domain.appointment.model;
 
 import com.patientportal.domain.appointment.exception.AppointmentStatusConflictException;
+import com.patientportal.domain.appointment.exception.TriageInputValidationException;
 import com.patientportal.domain.appointment.validation.AppointmentValidator;
 
 import java.time.Duration;
@@ -407,6 +408,7 @@ public class Appointment {
         ensureStatus(AppointmentStatus.VALIDATED);
         ensureMlTriageEligible();
         ensureValidUpdateTime(currentTime);
+        ensureValidTriageInput();
 
         this.status = AppointmentStatus.UNDER_TRIAGE;
         this.updatedAt = currentTime;
@@ -428,9 +430,17 @@ public class Appointment {
         ensureStatus(AppointmentStatus.TRIAGE_PENDING);
         ensureMlTriageEligible();
         ensureValidUpdateTime(currentTime);
+        ensureValidTriageInput();
 
         this.status = AppointmentStatus.UNDER_TRIAGE;
         this.updatedAt = currentTime;
+    }
+
+    private void ensureValidTriageInput() {
+        ValidationResult result = AppointmentValidator.validateClinicalInput(this);
+        if (!result.isValid()) {
+            throw new TriageInputValidationException(result.errors());
+        }
     }
 
     public void referToClinicalStaff(

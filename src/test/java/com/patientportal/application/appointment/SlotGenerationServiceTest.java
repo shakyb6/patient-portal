@@ -88,7 +88,7 @@ class SlotGenerationServiceTest {
     void excludesEveryAllocationOverlappingAHoldAndKeepsAdjacentSlots() {
         var held = new TimeSlot(MONDAY.atTime(9, 15), MONDAY.atTime(9, 45));
 
-        var candidates = service.generateAvoidingHolds(
+        var candidates = service.generateAvoidingPatientSlots(
                 VisitType.LAB, null, NOW, MONDAY, MONDAY, 8, null, List.of(held), false);
 
         assertThat(candidates).noneMatch(candidate -> candidate.timeSlot().overlaps(held));

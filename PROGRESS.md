@@ -3,6 +3,25 @@
 
 # Patient Portal Progress
 
+## Frontend session restoration
+
+- Successful patient and staff sign-ins store the access token in tab-scoped `sessionStorage` after checking the account's portal role. On refresh, the frontend waits for `GET /api/auth/me` before opening protected routes and uses the current roles from that response. A temporary verification failure offers retry and sign-out.
+- Logout, expiration and HTTP 401 for the current token clear it from memory and session storage. HTTP 403 continues to report denied access while preserving the session. [Authentication requirements](SPECIFICATION.md)
+- Frontend lint, production build and the headless browser regression passed. The browser test uses a local fixture API to verify reload, route protection, role changes, logout, expiration and HTTP errors. Run `npm run test:auth` in `frontend` with Edge or Chromium installed. Set `CHROME_BIN` for a custom executable location.
+
+## Clinical input validation before triage
+
+- Spring Boot now rejects blank reasons and blank entries in submitted chronic conditions, medications, and allergies using the same whitespace rules as FastAPI. Ordinary invalid submissions persist field-level errors and skip scoring and scheduling. Incomplete drafts still save, optional collections retain their null and empty values, and T5 still returns guidance and referral when clinical fields are invalid.
+- Staff retry applies the same clinical checks to stored intake. An invalid historical request receives HTTP 400 with structured field errors and a message for the staff screen. The appointment and assessment remain pending with their existing audit history. Authorization, revisions, consent guards, and the T5 retry block still apply.
+- The full Maven suite ran with disposable PostgreSQL and reported 521 passes, zero failures or errors, and one opt-in live FastAPI smoke test skipped. That smoke test passed in a separate run with the local FastAPI service running. All 132 PostgreSQL appointment API cases and six FastAPI tests passed. The additional 15-case focused run covered draft round trips, correction and resubmission, T5, consent, and historical retries. The saved model SHA-256 matched the documented artifact. [Task](CURRENT_TASK.md)
+
+## Appointment overlap filter and planned-service recovery
+
+- Appointment search excludes overlaps with the patient's confirmed bookings and applicable live holds before ranking. The final locked availability check uses the same confirmed-booking rule. A PostgreSQL regression verifies that an overlapping start with a different nurse and room is skipped, and the adjacent slot receives a hold on the first search.
+- Planned services with no available slot move to `AWAITING_PROPOSAL`. Patients can use the existing alternative action for those requests and older planned services stored as `VALIDATED`. The appointment API tests verify that the action creates a hold once a slot opens and rejects the action for a consultation awaiting consent.
+- All 127 PostgreSQL appointment API cases passed. The final focused Maven run passed all 121 scheduling, API, and triage tests with PostgreSQL enabled. Frontend lint and build passed. A component rendering check verified the alternative action across seven status and visit-type combinations. [Task](CURRENT_TASK.md) · [Appointment workflow](APPOINTMENT_WORKFLOW.md)
+- The broad Maven run used the earlier triage test configuration and reported 17 context startup errors. The affected suites passed when rerun with the updated fixture.
+
 ## Patient identity on staff appointment screens
 
 - Recent appointments, filtered and paginated results, and appointment details show the patient's current full name and patient ID to authorized staff and administrators. Staff triage retry returns the same identity fields. A missing patient record leaves the appointment and its ID visible with “Name unavailable.” Patient-facing responses keep their existing shape.

@@ -68,7 +68,7 @@ public class AutomaticAppointmentProposalService {
             candidates = scheduling.findCandidates(appointment, now, today, through, 1);
         }
         if (candidates.isEmpty()) {
-            if (status == AppointmentStatus.VALIDATED && CandidateRetries.wasRetried()) {
+            if (status == AppointmentStatus.VALIDATED) {
                 appointment.markReadyForProposal(now);
             }
             return;

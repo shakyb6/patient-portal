@@ -17,6 +17,7 @@ import com.patientportal.presentation.controller.PatientResourceCatalogControlle
 import com.patientportal.presentation.dto.response.PatientAppointmentResponses;
 import com.patientportal.application.triage.TriageEngine;
 import com.patientportal.application.triage.TriageEngineUnavailableException;
+import com.patientportal.domain.appointment.model.ClinicalContext;
 import com.patientportal.domain.appointment.model.AppointmentProposal;
 import com.patientportal.domain.appointment.model.Appointment;
 import com.patientportal.domain.appointment.model.AppointmentIntake;
@@ -82,6 +83,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -150,6 +152,7 @@ import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -251,6 +254,7 @@ class PatientAppointmentApiTest {
         }
         String intake = """
                 {"intake":{"visitType":"%s","reasonForVisit":"Possible chest pain"},
+                 "clinicalContext":{"age":35,"takingMedication":false,"allergies":[" "]},
                  "preferences":{"preferredDate":"%s"},
                  "triageConsent":{"automatedTriageAccepted":%s,"informationConfirmed":false}}
                 """.formatted(visit, LocalDate.now().plusDays(100), consent);
@@ -261,6 +265,7 @@ class PatientAppointmentApiTest {
                 .andExpect(jsonPath("$.emergencyGuidance.message").isNotEmpty())
                 .andExpect(jsonPath("$.proposal").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$.validationErrors[*].field").value(hasItem("preferredDate")))
+                .andExpect(jsonPath("$.validationErrors[*].field").value(hasItem("allergies")))
                 .andExpect(jsonPath("$.safetyReferral").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$..urgencyScore").isEmpty());
         verifyNoInteractions(engine, assessments, slots);
@@ -403,6 +408,58 @@ class PatientAppointmentApiTest {
                 .andExpect(jsonPath("$.requestReference").value(reference));
     }
 
+    @ParameterizedTest
+    @EnumSource(value = VisitType.class, names = {"CONSULTATION", "FOLLOW_UP", "LAB"})
+    void savesIncompleteClinicalDraftAndRejectsBlankSubmissionBeforeTriage(VisitType visit) throws Exception {
+        String owner = patientToken();
+        String path = createDraft(owner);
+        String incomplete = """
+                {"clinicalContext":{"chronicConditions":[""],"currentMedications":null,"allergies":[]}}
+                """;
+        mvc.perform(draftUpdate(path, owner, incomplete)).andExpect(status().isOk());
+        mvc.perform(bearer(get(path), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DRAFT"))
+                .andExpect(jsonPath("$.clinicalContext.age").value(nullValue()))
+                .andExpect(jsonPath("$.clinicalContext.chronicConditions").value(contains("")))
+                .andExpect(jsonPath("$.clinicalContext.currentMedications").value(nullValue()))
+                .andExpect(jsonPath("$.clinicalContext.allergies").value(empty()));
+
+        String draft = validDraft().replace("\"CONSULTATION\"", "\"" + visit + "\"");
+        String invalid = draft.replace("Synthetic visit", "\u00a0")
+                .replace("\"age\":30,\"takingMedication\":false", """
+                        "age":30,"takingMedication":true,
+                        "chronicConditions":[""],"currentMedications":[" "],"allergies":["\u0085"]
+                        """);
+        mvc.perform(draftUpdate(path, owner, invalid)).andExpect(status().isOk());
+        mvc.perform(bearer(post(path + "/submit"), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("INVALID"))
+                .andExpect(jsonPath("$.proposal").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.validationErrors[*].field",
+                        contains("reasonForVisit", "currentMedications", "chronicConditions", "allergies")));
+        String id = appointmentId(path);
+        var invalidRequest = appointments.findById(id).orElseThrow();
+        assertThat(invalidRequest.getValidationErrors()).hasSize(4);
+        assertThat(invalidRequest.getReservationId()).isNull();
+        verifyNoInteractions(engine, assessments, slots);
+        assertThat(assessments.findByAppointmentId(id)).isEmpty();
+
+        mvc.perform(bearer(post(path + "/reopen"), owner)).andExpect(status().isOk());
+        String valid = draft.replace("\"age\":30,\"takingMedication\":false", """
+                "age":30,"takingMedication":true,
+                "chronicConditions":[],"currentMedications":["vitamin D"],"allergies":null
+                """);
+        mvc.perform(draftUpdate(path, owner, valid)).andExpect(status().isOk());
+        mvc.perform(bearer(post(path + "/submit"), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AWAITING_PROPOSAL"))
+                .andExpect(jsonPath("$.validationErrors").value(empty()));
+        if (visit.usesMlTriage()) {
+            verify(engine).score(new TriageEngine.Input(visit, "Synthetic visit", null, null, 30,
+                    null, List.of(), true, List.of("vitamin D"), null));
+        } else {
+            verifyNoInteractions(engine);
+        }
+    }
+
     @Test
     void requiresAValidPatientToken() throws Exception {
         mvc.perform(post(APPOINTMENTS)).andExpect(status().isUnauthorized());
@@ -418,7 +475,7 @@ class PatientAppointmentApiTest {
     @CsvSource({
             "CONSULTATION, null, VALIDATED",
             "FOLLOW_UP, false, REFERRED_TO_CLINICAL_STAFF",
-            "LAB, false, VALIDATED"
+            "LAB, false, AWAITING_PROPOSAL"
     })
     void submitAndReadReportTheConsentOutcome(String type, String consent, String expectedStatus) throws Exception {
         String owner = patientToken();
@@ -439,6 +496,47 @@ class PatientAppointmentApiTest {
                 .andExpect(jsonPath("$..urgencyScore").isEmpty())
                 .andExpect(jsonPath("$..urgencyBand").isEmpty())
                 .andExpect(jsonPath("$..auditHistory").isEmpty());
+        if ("CONSULTATION".equals(type)) {
+            var awaitingConsent = appointments.findById(appointmentId(path)).orElseThrow();
+            mvc.perform(proposalAction(awaitingConsent, "alternative", owner)).andExpect(status().isConflict());
+        }
+        verifyNoInteractions(engine, assessments);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void plannedServiceCanFindAProposalAfterAnEmptySearchOrFromHistoricalValidatedState(boolean historical)
+            throws Exception {
+        doReturn(true).when(holds).enabled();
+        var resources = bookingResources();
+        var candidate = new AppointmentProposal(bookingSlot(10, 15), null, resources.nurseId(),
+                resources.roomId(), resources.facilityId());
+        String patient = UUID.randomUUID().toString();
+        String owner = patientToken(patient);
+        Appointment waiting;
+        if (historical) {
+            waiting = monitoredAppointment(patient, VisitType.LAB, AppointmentStatus.VALIDATED,
+                    BOOKING_NOW.minusHours(1), new TriageConsent(null, true));
+        } else {
+            String path = createDraft(owner);
+            mvc.perform(draftUpdate(path, owner, validDraft().replace("\"CONSULTATION\"", "\"LAB\"")))
+                    .andExpect(status().isOk());
+            mvc.perform(bearer(post(path + "/submit"), owner)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("AWAITING_PROPOSAL"));
+            waiting = appointments.findById(appointmentId(path)).orElseThrow();
+            assertThat(waiting.getStatus()).isEqualTo(AppointmentStatus.AWAITING_PROPOSAL);
+        }
+        assertThat(waiting.getProposal()).isNull();
+        assertThat(reservations.findActiveByResource(new ResourceReference(ROOM, resources.roomId()))).isEmpty();
+
+        when(slots.generate(eq(VisitType.LAB), any(), any(), any(), any(), eq(1))).thenReturn(List.of(candidate));
+        mvc.perform(proposalAction(waiting, "alternative", owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AWAITING_PATIENT_RESPONSE"));
+
+        var proposal = stored(waiting).getProposal();
+        assertThat(proposal.timeSlot()).isEqualTo(candidate.timeSlot());
+        assertThat(reservations.findById(proposal.holdId()).orElseThrow().getStatus())
+                .isEqualTo(ResourceReservationStatus.HELD);
         verifyNoInteractions(engine, assessments);
     }
 
@@ -503,7 +601,8 @@ class PatientAppointmentApiTest {
         var original = confirm(offered(patient, VisitType.LAB, resources, lifecycleSlot(10, 15)), owner);
         var candidate = new AppointmentProposal(lifecycleSlot(11, 15), null, resources.nurseId(),
                 resources.roomId(), resources.facilityId());
-        when(slots.generate(eq(VisitType.LAB), any(), any(), any(), any(), eq(1))).thenReturn(List.of(candidate));
+        when(slots.generateAvoidingPatientSlots(eq(VisitType.LAB), any(), any(), any(), any(), eq(1),
+                isNull(), eq(List.of(original.getProposal().timeSlot())), eq(false))).thenReturn(List.of(candidate));
         var replacement = submitHeldLab(owner);
         setBookingTime(BOOKING_NOW.plusMinutes(30));
         mvc.perform(rescheduleAction(original, replacement, owner)).andExpect(status().isConflict());
@@ -524,7 +623,8 @@ class PatientAppointmentApiTest {
         var original = confirm(offered(patient, VisitType.LAB, originalResources, lifecycleSlot(10, 15)), owner);
         var candidate = new AppointmentProposal(lifecycleSlot(11, 15), null, replacementResources.nurseId(),
                 replacementResources.roomId(), replacementResources.facilityId());
-        when(slots.generate(eq(VisitType.LAB), any(), any(), any(), any(), eq(1))).thenReturn(List.of(candidate));
+        when(slots.generateAvoidingPatientSlots(eq(VisitType.LAB), any(), any(), any(), any(), eq(1),
+                isNull(), eq(List.of(original.getProposal().timeSlot())), eq(false))).thenReturn(List.of(candidate));
         var replacement = submitHeldLab(owner);
         var holdId = replacement.getProposal().holdId();
         var held = reservations.findById(holdId).orElseThrow();
@@ -757,6 +857,56 @@ class PatientAppointmentApiTest {
     }
 
     @Test
+    void skipsConfirmedPatientOverlapBeforeRankingAndHoldsTheAdjacentSlot() throws Exception {
+        doReturn(true).when(holds).enabled();
+        String patient = UUID.randomUUID().toString();
+        String owner = patientToken(patient);
+        var originalResources = bookingResources();
+        var otherResources = bookingResources();
+        var overlapping = bookingSlot(10, 15);
+        var adjacent = new TimeSlot(overlapping.endTime(), overlapping.endTime().plusMinutes(15));
+        confirm(offered(patient, VisitType.LAB, originalResources, overlapping), owner);
+
+        FacilityRepository candidateFacilities = mock(FacilityRepository.class);
+        RoomRepository candidateRooms = mock(RoomRepository.class);
+        StaffRepository candidateStaff = mock(StaffRepository.class);
+        ResourceAvailabilityService candidateAvailability = mock(ResourceAvailabilityService.class);
+        var facility = facilities.findById(otherResources.facilityId()).orElseThrow();
+        var room = rooms.findById(otherResources.roomId()).orElseThrow();
+        var nurse = staff.findById(otherResources.nurseId()).orElseThrow();
+        when(candidateFacilities.findActive()).thenReturn(List.of(facility));
+        when(candidateRooms.findActiveByFacilityId(otherResources.facilityId())).thenReturn(List.of(room));
+        when(candidateStaff.findActiveByType(StaffType.NURSE)).thenReturn(List.of(nurse));
+        when(candidateAvailability.isAvailable(any(), any())).thenAnswer(call -> {
+            TimeSlot slot = call.getArgument(1);
+            return (slot.equals(overlapping) || slot.equals(adjacent))
+                    && resourceAvailability.isAvailable(call.getArgument(0), slot);
+        });
+        var generator = new SlotGenerationService(new VisitSchedulingPolicy(), new ClinicSchedulingPolicy(),
+                candidateAvailability, candidateStaff, candidateFacilities, candidateRooms);
+        assertThat(generator.generate(VisitType.LAB, null, BOOKING_NOW, BOOKING_DAY, BOOKING_DAY, 2))
+                .extracting(AppointmentProposal::timeSlot).containsExactly(overlapping, adjacent);
+        when(slots.generate(eq(VisitType.LAB), any(), any(), any(), any(), eq(1)))
+                .thenAnswer(call -> generator.generate(call.getArgument(0), call.getArgument(1),
+                        call.getArgument(2), call.getArgument(3), call.getArgument(4), call.getArgument(5)));
+        when(slots.generateAvoidingPatientSlots(eq(VisitType.LAB), any(), any(), any(), any(), eq(1),
+                isNull(), eq(List.of(overlapping)), eq(false)))
+                .thenAnswer(call -> generator.generateAvoidingPatientSlots(call.getArgument(0), call.getArgument(1),
+                        call.getArgument(2), call.getArgument(3), call.getArgument(4), call.getArgument(5),
+                        call.getArgument(6), call.getArgument(7), call.getArgument(8)));
+
+        var proposed = submitHeldLab(owner).getProposal();
+        assertThat(proposed.timeSlot()).isEqualTo(adjacent);
+        assertThat(proposed.nurseId()).isEqualTo(otherResources.nurseId());
+        assertThat(proposed.roomId()).isEqualTo(otherResources.roomId());
+        assertThat(reservations.findById(proposed.holdId()).orElseThrow().getStatus())
+                .isEqualTo(ResourceReservationStatus.HELD);
+        verify(slots).generateAvoidingPatientSlots(eq(VisitType.LAB), any(), any(), any(), any(), eq(1),
+                isNull(), eq(List.of(overlapping)), eq(false));
+        verifyNoMoreInteractions(slots);
+    }
+
+    @Test
     void simultaneousSubmissionsForTheSamePatientSkipOverlappingSlotsWithDifferentAllocations() throws Exception {
         doReturn(true).when(holds).enabled();
         String patient = UUID.randomUUID().toString();
@@ -770,7 +920,7 @@ class PatientAppointmentApiTest {
         var adjacent = new AppointmentProposal(adjacentSlot, null, secondResources.nurseId(),
                 secondResources.roomId(), secondResources.facilityId());
         when(slots.generate(eq(VisitType.LAB), any(), any(), any(), any(), eq(1))).thenReturn(List.of(first));
-        when(slots.generateAvoidingHolds(eq(VisitType.LAB), any(), any(), any(), any(), eq(1),
+        when(slots.generateAvoidingPatientSlots(eq(VisitType.LAB), any(), any(), any(), any(), eq(1),
                 isNull(), eq(List.of(firstSlot)), eq(false))).thenAnswer(call -> {
             assertThat(resourceAvailability.isAvailable(new ResourceReference(ROOM, secondResources.roomId()), firstSlot))
                     .isTrue();
@@ -796,7 +946,7 @@ class PatientAppointmentApiTest {
                 assertThat(hold.getAppointmentId()).isEqualTo(offer.getAppointmentId());
             }
         }
-        verify(slots).generateAvoidingHolds(eq(VisitType.LAB), any(), any(), any(), any(), eq(1),
+        verify(slots).generateAvoidingPatientSlots(eq(VisitType.LAB), any(), any(), any(), any(), eq(1),
                 isNull(), eq(List.of(firstSlot)), eq(false));
     }
 
@@ -1856,6 +2006,30 @@ class PatientAppointmentApiTest {
     }
 
     @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void staffRetryReportsHistoricalClinicalErrorsWithoutChangingPendingRecords(boolean missingContext) throws Exception {
+        String patient = UUID.randomUUID().toString();
+        patientToken(patient);
+        ClinicalContext clinical = missingContext ? null
+                : new ClinicalContext(35, null, null, true, List.of("\u00a0"), null);
+        var pending = monitoredAppointment(patient, VisitType.FOLLOW_UP, AppointmentStatus.TRIAGE_PENDING,
+                LocalDateTime.now().minusDays(1), new TriageConsent(true, true), clinical);
+        var before = pendingAssessment(pending);
+        String field = missingContext ? "clinicalContext" : "currentMedications";
+
+        mvc.perform(retryTriage(pending, staffToken(UserRole.OFFICE_STAFF)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.validationErrors[*].field", contains(field)))
+                .andExpect(jsonPath("$.message").isNotEmpty());
+
+        verifyNoInteractions(engine, slots);
+        assertThat(stored(pending).snapshot()).isEqualTo(pending.snapshot());
+        var after = assessments.findById(before.getAssessmentId()).orElseThrow();
+        assertThat(after.getStatus()).isEqualTo(TriageAssessmentStatus.PENDING_REVIEW);
+        assertThat(after.getAuditHistory()).isEqualTo(before.getAuditHistory());
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"planned", "unanswered", "declined", "wrong-status", "no-assessment", "completed-assessment"})
     void staffRetryRejectsIneligibleRequestsBeforeScoring(String condition) throws Exception {
         var pending = monitoredAppointment(UUID.randomUUID().toString(),
@@ -1935,11 +2109,18 @@ class PatientAppointmentApiTest {
 
     private Appointment monitoredAppointment(String patient, VisitType type, AppointmentStatus status, LocalDateTime updatedAt,
                                              TriageConsent consent) {
+        ClinicalContext clinical = status == AppointmentStatus.TRIAGE_PENDING && type.usesMlTriage()
+                ? new ClinicalContext(35, null, null, false, null, null) : null;
+        return monitoredAppointment(patient, type, status, updatedAt, consent, clinical);
+    }
+
+    private Appointment monitoredAppointment(String patient, VisitType type, AppointmentStatus status, LocalDateTime updatedAt,
+                                             TriageConsent consent, ClinicalContext clinical) {
         String id = UUID.randomUUID().toString();
         LocalDateTime submittedAt = updatedAt.minusHours(1);
         var appointment = Appointment.restore(new AppointmentState(
                 id, patient, "REQ-" + id, null, status, new AppointmentIntake(type, "Synthetic request", null, null),
-                null, null, null, consent, null, submittedAt, updatedAt, submittedAt, null, List.of(),
+                clinical, null, null, consent, null, submittedAt, updatedAt, submittedAt, null, List.of(),
                 null, null, null, null, null, null, null, null));
         appointments.save(appointment);
         return appointment;

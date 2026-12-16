@@ -8,6 +8,7 @@ import com.patientportal.domain.appointment.model.AppointmentStatus;
 import com.patientportal.domain.appointment.model.TimeSlot;
 import com.patientportal.domain.appointment.model.VisitType;
 import com.patientportal.domain.appointment.repository.AppointmentRepository;
+import com.patientportal.domain.appointment.service.AppointmentValidationService;
 import com.patientportal.domain.triage.model.TriageAssessmentStatus;
 import com.patientportal.domain.triage.model.UrgencyBand;
 import com.patientportal.domain.triage.repository.TriageAssessmentRepository;
@@ -16,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 @Service
@@ -23,13 +25,16 @@ public class AppointmentSchedulingService {
     private final AppointmentRepository appointments;
     private final TriageAssessmentRepository assessments;
     private final SlotGenerationService slots;
+    private final AppointmentValidationService validation;
 
     public AppointmentSchedulingService(
-            AppointmentRepository appointments, TriageAssessmentRepository assessments, SlotGenerationService slots
+            AppointmentRepository appointments, TriageAssessmentRepository assessments, SlotGenerationService slots,
+            AppointmentValidationService validation
     ) {
         this.appointments = appointments;
         this.assessments = assessments;
         this.slots = slots;
+        this.validation = validation;
     }
 
     @Transactional
@@ -80,17 +85,20 @@ public class AppointmentSchedulingService {
                 && (status != AppointmentStatus.VALIDATED || visitType.usesMlTriage()))) {
             throw new AppointmentStatusConflictException("Appointment is not ready for scheduling");
         }
-        if (!visitType.usesMlTriage()) {
-            return generate(appointment, visitType, now, from, through, maxResults, excluded, heldSlots, false);
-        }
-        if (appointment.getTriageConsent() == null || !appointment.getTriageConsent().isComplete()) {
+        if (visitType.usesMlTriage()
+                && (appointment.getTriageConsent() == null || !appointment.getTriageConsent().isComplete())) {
             throw new AppointmentStatusConflictException("Scheduling a triaged visit requires affirmative consent");
+        }
+        var blockedSlots = new ArrayList<>(heldSlots);
+        blockedSlots.addAll(validation.confirmedPatientSlots(appointment));
+        if (!visitType.usesMlTriage()) {
+            return generate(appointment, visitType, now, from, through, maxResults, excluded, blockedSlots, false);
         }
 
         return switch (completedUrgency(appointmentId)) {
-            case ROUTINE -> generate(appointment, visitType, now, from, through, maxResults, excluded, heldSlots, false);
-            case SOON -> generate(appointment, visitType, now, from, through, maxResults, excluded, heldSlots, true);
-            case URGENT -> sameDayOrRefer(appointment, visitType, now, maxResults, excluded, heldSlots);
+            case ROUTINE -> generate(appointment, visitType, now, from, through, maxResults, excluded, blockedSlots, false);
+            case SOON -> generate(appointment, visitType, now, from, through, maxResults, excluded, blockedSlots, true);
+            case URGENT -> sameDayOrRefer(appointment, visitType, now, maxResults, excluded, blockedSlots);
             case EMERGENCY -> List.of();
         };
     }
@@ -105,11 +113,11 @@ public class AppointmentSchedulingService {
 
     private List<AppointmentProposal> sameDayOrRefer(
             Appointment appointment, VisitType visitType, LocalDateTime now, int maxResults,
-            TimeSlot excluded, List<TimeSlot> heldSlots
+            TimeSlot excluded, List<TimeSlot> blockedSlots
     ) {
         LocalDate today = now.toLocalDate();
         List<AppointmentProposal> candidates =
-                generate(appointment, visitType, now, today, today, maxResults, excluded, heldSlots, false);
+                generate(appointment, visitType, now, today, today, maxResults, excluded, blockedSlots, false);
         if (candidates.isEmpty()) {
             appointment.referWhenUrgentSlotUnavailable(now);
         }
@@ -118,12 +126,12 @@ public class AppointmentSchedulingService {
 
     private List<AppointmentProposal> generate(
             Appointment appointment, VisitType visitType, LocalDateTime now,
-            LocalDate from, LocalDate through, int maxResults, TimeSlot excluded, List<TimeSlot> heldSlots,
+            LocalDate from, LocalDate through, int maxResults, TimeSlot excluded, List<TimeSlot> blockedSlots,
             boolean earliest
     ) {
-        if (!heldSlots.isEmpty()) {
-            return slots.generateAvoidingHolds(visitType, appointment.getPreferences(), now, from, through,
-                    maxResults, excluded, heldSlots, earliest);
+        if (!blockedSlots.isEmpty()) {
+            return slots.generateAvoidingPatientSlots(visitType, appointment.getPreferences(), now, from, through,
+                    maxResults, excluded, blockedSlots, earliest);
         }
         if (earliest) {
             return excluded == null

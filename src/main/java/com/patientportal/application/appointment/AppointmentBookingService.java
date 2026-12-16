@@ -151,12 +151,16 @@ public class AppointmentBookingService {
         }
         LocalDateTime now = LocalDateTime.now(clock);
         TimeSlot excluded = null;
+        var intake = appointment.getIntake();
+        var visitType = intake == null ? null : intake.visitType();
+        boolean validatedPlannedService = appointment.getStatus() == AppointmentStatus.VALIDATED
+                && visitType != null && !visitType.usesMlTriage();
         if (appointment.getStatus() == AppointmentStatus.PROPOSAL_REJECTED) {
             if (appointment.getProposal() != null) {
                 excluded = appointment.getProposal().timeSlot();
             }
             appointment.requestAnotherProposal(now);
-        } else if (appointment.getStatus() != AppointmentStatus.AWAITING_PROPOSAL) {
+        } else if (appointment.getStatus() != AppointmentStatus.AWAITING_PROPOSAL && !validatedPlannedService) {
             throw new AppointmentStatusConflictException("Appointment is not ready for an alternative proposal");
         }
         proposals.submitIfReady(appointment, now, excluded);

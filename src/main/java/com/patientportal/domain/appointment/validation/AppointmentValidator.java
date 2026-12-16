@@ -15,16 +15,7 @@ public final class AppointmentValidator {
             Appointment appointment,
             LocalDateTime currentTime
     ) {
-        List<ValidationError> errors = new ArrayList<>();
-
-        AppointmentIntake intake = appointment.getIntake();
-        validateIntake(intake, errors);
-
-        validateClinicalContext(
-                appointment.getClinicalContext(),
-                intake != null && intake.visitType() != null && intake.visitType().usesMlTriage(),
-                errors
-        );
+        List<ValidationError> errors = new ArrayList<>(validateClinicalInput(appointment).errors());
 
         validatePreferences(
                 appointment.getPreferences(), errors, currentTime
@@ -34,6 +25,15 @@ public final class AppointmentValidator {
                 appointment.getTriageConsent(), errors
         );
 
+        return new ValidationResult(errors);
+    }
+
+    public static ValidationResult validateClinicalInput(Appointment appointment) {
+        List<ValidationError> errors = new ArrayList<>();
+        AppointmentIntake intake = appointment.getIntake();
+        validateIntake(intake, errors);
+        validateClinicalContext(appointment.getClinicalContext(),
+                intake != null && intake.visitType() != null && intake.visitType().usesMlTriage(), errors);
         return new ValidationResult(errors);
     }
 
@@ -93,29 +93,21 @@ public final class AppointmentValidator {
             ));
         }
 
-        List<String> medications =
-                clinicalContext.currentMedications();
-
-        if (Boolean.FALSE.equals(
-                clinicalContext.takingMedication())
-                && medications != null
-                && !medications.isEmpty()) {
-
-            errors.add(new ValidationError(
-                    "currentMedications",
-                    "Medication information is contradictory"
-            ));
+        List<String> medications = clinicalContext.currentMedications();
+        if (Boolean.FALSE.equals(clinicalContext.takingMedication()) && medications != null && !medications.isEmpty()) {
+            errors.add(new ValidationError("currentMedications", "Medication information is contradictory"));
+        } else if (Boolean.TRUE.equals(clinicalContext.takingMedication()) && (medications == null || medications.isEmpty())) {
+            errors.add(new ValidationError("currentMedications", "Current medications must be specified"));
+        } else {
+            validateClinicalList("currentMedications", medications, errors);
         }
+        validateClinicalList("chronicConditions", clinicalContext.chronicConditions(), errors);
+        validateClinicalList("allergies", clinicalContext.allergies(), errors);
+    }
 
-        if (Boolean.TRUE.equals(
-                clinicalContext.takingMedication())
-                && (medications == null
-                || medications.isEmpty())) {
-
-            errors.add(new ValidationError(
-                    "currentMedications",
-                    "Current medications must be specified"
-            ));
+    private static void validateClinicalList(String field, List<String> values, List<ValidationError> errors) {
+        if (values != null && values.stream().anyMatch(AppointmentValidator::isBlank)) {
+            errors.add(new ValidationError(field, "List entries must contain text"));
         }
     }
 
@@ -185,6 +177,8 @@ public final class AppointmentValidator {
     }
 
     private static boolean isBlank(String value) {
-        return value == null || value.isBlank();
+        // Match Python str.strip(), including Unicode space characters and U+0085.
+        return value == null || value.codePoints().allMatch(codePoint ->
+                Character.isWhitespace(codePoint) || Character.isSpaceChar(codePoint) || codePoint == 0x85);
     }
 }

@@ -78,7 +78,9 @@ export function ProposalOptions({ request, busy, respond }: {
     )
   }
 
-  if (request.status === 'PROPOSAL_REJECTED' || request.status === 'AWAITING_PROPOSAL') {
+  const visitType = request.intake?.visitType
+  const validatedPlannedService = request.status === 'VALIDATED' && !!visitType && !usesTriage(visitType)
+  if (request.status === 'PROPOSAL_REJECTED' || request.status === 'AWAITING_PROPOSAL' || validatedPlannedService) {
     return (
       <div className="d-grid d-sm-flex mb-4">
         <button type="button" className="btn btn-outline-secondary" onClick={() => respond('alternative')} disabled={busy}>

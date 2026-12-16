@@ -12,6 +12,7 @@ import com.patientportal.domain.appointment.model.TimeSlot;
 import com.patientportal.domain.appointment.model.TriageConsent;
 import com.patientportal.domain.appointment.model.VisitType;
 import com.patientportal.domain.appointment.repository.AppointmentRepository;
+import com.patientportal.domain.appointment.service.AppointmentValidationService;
 import com.patientportal.domain.triage.model.TriageAssessment;
 import com.patientportal.domain.triage.model.TriageReasonCode;
 import com.patientportal.domain.triage.model.TriageResult;
@@ -58,7 +59,8 @@ class AppointmentSchedulingServiceTest {
     private final AppointmentRepository appointments = mock(AppointmentRepository.class);
     private final TriageAssessmentRepository assessments = mock(TriageAssessmentRepository.class);
     private final SlotGenerationService slots = mock(SlotGenerationService.class);
-    private final AppointmentSchedulingService service = new AppointmentSchedulingService(appointments, assessments, slots);
+    private final AppointmentSchedulingService service = new AppointmentSchedulingService(appointments, assessments, slots,
+            mock(AppointmentValidationService.class));
 
     @ParameterizedTest
     @ValueSource(ints = {0, 30})

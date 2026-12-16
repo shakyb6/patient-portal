@@ -125,44 +125,20 @@ public class AppointmentValidationService {
             Appointment appointment,
             TimeSlot requestedSlot
     ) {
-        List<ValidationError> errors = new ArrayList<>();
-
-        List<Appointment> patientAppointments =
-                appointmentRepository.findByPatientId(
-                        appointment.getPatientId()
-                );
-
-        for (Appointment existing : patientAppointments) {
-
-            if (existing.getAppointmentId()
-                    .equals(appointment.getAppointmentId())) {
-                continue;
-            }
-
-            if (existing.getStatus()
-                    != AppointmentStatus.CONFIRMED) {
-                continue;
-            }
-
-            if (existing.getProposal() == null) {
-                continue;
-            }
-
-            TimeSlot existingSlot =
-                    existing.getProposal().timeSlot();
-
-            if (requestedSlot.overlaps(existingSlot)) {
-
-                errors.add(new ValidationError(
-                        "timeSlot",
-                        "Patient already has an overlapping appointment"
-                ));
-
-                break;
-            }
+        if (confirmedPatientSlots(appointment).stream().anyMatch(requestedSlot::overlaps)) {
+            return new ValidationResult(List.of(new ValidationError(
+                    "timeSlot", "Patient already has an overlapping appointment")));
         }
+        return new ValidationResult(List.of());
+    }
 
-        return new ValidationResult(errors);
+    public List<TimeSlot> confirmedPatientSlots(Appointment appointment) {
+        return appointmentRepository.findByPatientId(appointment.getPatientId()).stream()
+                .filter(existing -> !existing.getAppointmentId().equals(appointment.getAppointmentId()))
+                .filter(existing -> existing.getStatus() == AppointmentStatus.CONFIRMED)
+                .filter(existing -> existing.getProposal() != null)
+                .map(existing -> existing.getProposal().timeSlot())
+                .toList();
     }
 
     private void validateWorkingHours(

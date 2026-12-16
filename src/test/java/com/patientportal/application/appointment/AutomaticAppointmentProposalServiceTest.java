@@ -91,12 +91,12 @@ class AutomaticAppointmentProposalServiceTest {
     }
 
     @Test
-    void keepsPlannedRequestValidatedWhenNoCandidateExists() {
+    void leavesPlannedRequestReadyForAnotherSearchWhenNoCandidateExists() {
         Appointment appointment = stored(VisitType.LAB, VALIDATED, null);
 
         service.submitIfReady(appointment, NOW);
 
-        assertThat(appointment.getStatus()).isEqualTo(VALIDATED);
+        assertThat(appointment.getStatus()).isEqualTo(AppointmentStatus.AWAITING_PROPOSAL);
         assertThat(appointment.getProposal()).isNull();
     }
 

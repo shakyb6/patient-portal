@@ -96,11 +96,11 @@ public class SlotGenerationService {
     }
 
     @Transactional(readOnly = true)
-    public List<AppointmentProposal> generateAvoidingHolds(
+    public List<AppointmentProposal> generateAvoidingPatientSlots(
             VisitType visitType, AppointmentPreferences preferences, LocalDateTime now, LocalDate from, LocalDate through,
-            int maxResults, TimeSlot excluded, List<TimeSlot> heldSlots, boolean earliest
+            int maxResults, TimeSlot excluded, List<TimeSlot> blockedSlots, boolean earliest
     ) {
-        return generate(visitType, preferences, now, from, through, maxResults, excluded, heldSlots,
+        return generate(visitType, preferences, now, from, through, maxResults, excluded, blockedSlots,
                 earliest ? earliestOrder(preferences) : preferenceOrder(preferences));
     }
 
@@ -111,7 +111,7 @@ public class SlotGenerationService {
 
     private List<AppointmentProposal> generate(
             VisitType visitType, AppointmentPreferences preferences, LocalDateTime now,
-            LocalDate from, LocalDate through, int maxResults, TimeSlot excluded, List<TimeSlot> heldSlots,
+            LocalDate from, LocalDate through, int maxResults, TimeSlot excluded, List<TimeSlot> blockedSlots,
             Comparator<AppointmentProposal> order
     ) {
         if (now == null || from == null || through == null) {
@@ -151,7 +151,7 @@ public class SlotGenerationService {
                     start = start.plusMinutes(SLOT_STEP_MINUTES)) {
                 if (start.isAfter(now)) {
                     TimeSlot slot = new TimeSlot(start, start.plus(rule.duration()));
-                    if (!slot.equals(excluded) && heldSlots.stream().noneMatch(slot::overlaps)) {
+                    if (!slot.equals(excluded) && blockedSlots.stream().noneMatch(slot::overlaps)) {
                         addCandidates(candidates, roomsByFacility, required, doctors, nurses, slot);
                     }
                 }

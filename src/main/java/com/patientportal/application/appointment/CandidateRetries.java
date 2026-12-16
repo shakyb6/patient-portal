@@ -26,7 +26,6 @@ public final class CandidateRetries {
         try {
             for (int index = 1; ; index++) {
                 attempt.retryAllowed = index < MAX_ATTEMPTS;
-                attempt.retried = index > 1;
                 try {
                     return operation.get();
                 } catch (CandidateLost failure) {
@@ -45,10 +44,6 @@ public final class CandidateRetries {
         if (attempt != null && attempt.retryAllowed) {
             throw new CandidateLost();
         }
-    }
-
-    static boolean wasRetried() {
-        return CURRENT.get() != null && CURRENT.get().retried;
     }
 
     public static Integer score(TriageEngine engine, TriageEngine.Input input) throws TriageEngineUnavailableException {
@@ -75,7 +70,6 @@ public final class CandidateRetries {
 
     private static final class Attempt {
         private boolean retryAllowed;
-        private boolean retried;
         private TriageEngine.Input input;
         private Integer score;
         private TriageEngineUnavailableException failure;

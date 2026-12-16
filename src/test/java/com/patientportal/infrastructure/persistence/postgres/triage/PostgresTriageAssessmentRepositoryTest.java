@@ -5,7 +5,10 @@ import com.patientportal.application.appointment.AutomaticAppointmentProposalSer
 import com.patientportal.application.appointment.SlotGenerationService;
 import com.patientportal.domain.appointment.policy.ClinicSchedulingPolicy;
 import com.patientportal.domain.appointment.policy.VisitSchedulingPolicy;
+import com.patientportal.domain.appointment.repository.AppointmentRepository;
+import com.patientportal.domain.appointment.service.AppointmentValidationService;
 import com.patientportal.application.triage.AppointmentTriageService;
+import com.patientportal.domain.patient.repository.PatientRepository;
 import com.patientportal.domain.triage.model.TriageAssessment;
 import com.patientportal.domain.triage.model.TriageAssessmentStatus;
 import com.patientportal.domain.triage.model.TriageAuditEvent;
@@ -197,6 +200,12 @@ class PostgresTriageAssessmentRepositoryTest {
         @Bean
         ClinicSchedulingPolicy clinicSchedulingPolicy() {
             return new ClinicSchedulingPolicy();
+        }
+
+        @Bean
+        AppointmentValidationService appointmentValidationService(AppointmentRepository appointments,
+                                                                   ClinicSchedulingPolicy clinicPolicy) {
+            return new AppointmentValidationService(mock(PatientRepository.class), appointments, clinicPolicy);
         }
 
         @Bean
