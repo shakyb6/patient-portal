@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { AppointmentDraftForm } from './AppointmentDraftForm'
+import { AppointmentDraftForm, EmergencyGuidance } from './AppointmentDraftForm'
 import { BookingDetails, ProposalOptions, SavedRequest, ValidationSummary } from './AppointmentRequestDetails'
 import { BookingActions } from './BookingActions'
 import { DeleteDraftAction } from './DeleteDraftAction'
@@ -20,6 +20,14 @@ async function refreshDetails(id: string, signal: AbortSignal, show: (request: A
   const results = await Promise.allSettled([original, replacement])
   const failure = results.find((result) => result.status === 'rejected')
   if (failure?.status === 'rejected') throw failure.reason
+}
+
+function SafetyReferralGuidance({ id, message }: { id: string; message: string }) {
+  useEffect(() => {
+    // Delivery is retried when the patient opens the detail again. The server keeps the first receipt.
+    void appointmentRequests.recordEmergencyGuidancePresentation(id).catch(() => undefined)
+  }, [id])
+  return <EmergencyGuidance message={message} />
 }
 
 function AppointmentRequestScreen({ id }: { id: string }) {
@@ -195,6 +203,7 @@ function AppointmentRequestScreen({ id }: { id: string }) {
       )}
       {request && (
         <>
+          {request.emergencyGuidance && <SafetyReferralGuidance id={id} message={request.emergencyGuidance.message} />}
           <ValidationSummary errors={request.validationErrors} />
           {request.status === 'DRAFT' ? (
             <>

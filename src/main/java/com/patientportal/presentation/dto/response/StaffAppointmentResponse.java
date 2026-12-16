@@ -5,6 +5,7 @@ import com.patientportal.domain.appointment.model.Appointment;
 import com.patientportal.domain.appointment.model.AppointmentProposal;
 import com.patientportal.domain.appointment.model.AppointmentStatus;
 import com.patientportal.domain.appointment.model.AppointmentSummary;
+import com.patientportal.domain.appointment.model.SafetyReferral;
 import com.patientportal.domain.triage.model.TriageAssessment;
 import com.patientportal.domain.triage.model.TriageAssessmentStatus;
 import com.patientportal.domain.triage.model.TriageAuditEvent;
@@ -19,12 +20,25 @@ import java.util.function.Function;
 
 public record StaffAppointmentResponse(
         AppointmentSummaryResponse appointment, List<AppointmentResponse.FieldError> validationErrors,
-        @JsonInclude(JsonInclude.Include.NON_NULL) AppointmentResponse.Lifecycle lifecycle
+        @JsonInclude(JsonInclude.Include.NON_NULL) AppointmentResponse.Lifecycle lifecycle,
+        @JsonInclude(JsonInclude.Include.NON_NULL) SafetyReferralAudit safetyReferral
 ) {
     static StaffAppointmentResponse from(Appointment appointment,
-                                         Function<AppointmentProposal, AppointmentResponse.PatientProposal> slots) {
-        return new StaffAppointmentResponse(AppointmentSummaryResponse.from(AppointmentSummary.from(appointment), slots),
-                AppointmentResponse.fieldErrors(appointment), AppointmentResponse.Lifecycle.from(appointment));
+                                         Function<AppointmentProposal, AppointmentResponse.PatientProposal> slots,
+                                         String patientName) {
+        return new StaffAppointmentResponse(
+                AppointmentSummaryResponse.forStaff(AppointmentSummary.from(appointment), slots, patientName),
+                AppointmentResponse.fieldErrors(appointment), AppointmentResponse.Lifecycle.from(appointment),
+                SafetyReferralAudit.from(appointment.getSafetyReferral()));
+    }
+
+    public record SafetyReferralAudit(String decision, String reasonCode, String criterionId, String criterionVersion,
+                                      Instant decidedAt, Instant referredAt, Instant guidancePresentedAt) {
+        static SafetyReferralAudit from(SafetyReferral referral) {
+            return referral == null ? null : new SafetyReferralAudit(SafetyReferral.DECISION, SafetyReferral.REASON,
+                    referral.criterionId(), referral.criterionVersion(), referral.decidedAt(), referral.referredAt(),
+                    referral.guidancePresentedAt());
+        }
     }
 
     public record Dashboard(long total, Map<AppointmentStatus, Long> countsByStatus) {

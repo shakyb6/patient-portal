@@ -1,12 +1,11 @@
 import { Link, useSearchParams } from 'react-router-dom'
 import { appointmentSlotLabel, appointmentStatus, clinicDateTime } from '../appointments/appointmentDisplay'
 import { visitTypes } from '../appointments/appointmentRequests'
-import type { AppointmentSummary } from '../appointments/appointmentRequests'
 import { PatientResourceStatus } from '../patient/PatientResourceStatus'
 import { RecordRow } from '../patient/PatientRecordFields'
 import { usePatientResource } from '../patient/usePatientResource'
 import { staffPaths, staffPageSize, staffRecordPath } from './staffResources'
-import type { StaffCounts, StaffPage } from './staffResources'
+import type { StaffAppointmentSummary, StaffCounts, StaffPage } from './staffResources'
 import { StaffPagination } from './StaffPagination'
 
 const statuses = [
@@ -50,7 +49,7 @@ function Counts({ counts, selected }: { counts: StaffCounts; selected?: string }
 export function StaffDashboardPage() {
   const [filters, setFilters] = useSearchParams()
   const counts = usePatientResource<StaffCounts>(`${staffPaths.appointments}/dashboard`)
-  const results = usePatientResource<StaffPage<AppointmentSummary>>(searchPath(filters))
+  const results = usePatientResource<StaffPage<StaffAppointmentSummary>>(searchPath(filters))
   const hasFilters = ['q', 'status', 'visitType'].some((key) => Boolean(filters.get(key)))
   const selectedStatus = filters.get('q') || filters.get('visitType') ? undefined : filters.get('status') ?? ''
 
@@ -114,6 +113,8 @@ export function StaffDashboardPage() {
                   return (
                     <RecordRow key={item.appointmentId} to={staffRecordPath(staffPaths.appointments, item.appointmentId)}
                       title={item.requestReference ?? item.appointmentId}>
+                      <div className="small text-break">Patient name: {item.patientName ?? 'Name unavailable'}</div>
+                      <div className="small text-break">Patient ID: {item.patientId}</div>
                       <div className="d-flex flex-wrap align-items-baseline gap-2">
                         <span className="badge text-bg-light border">{appointmentStatus(item.status)}</span>
                         <span>{item.visitType ? visitTypes[item.visitType] : 'Appointment'}</span>

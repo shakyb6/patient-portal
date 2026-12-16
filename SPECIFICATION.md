@@ -151,8 +151,25 @@ The diagram defines target routing. Eligible planned services proceed to system 
 - TRI-02: Use a dedicated triage input DTO containing only necessary clinical information from the domain aggregate. Do not send names, email, phone, addresses, insurance, patient IDs or unrelated demographic attributes to the model. Free-text input must also be checked for identifying information. Use an approved provider and privacy controls before processing real patient data.
 - TRI-03: Use a trained supervised ML model based on labeled urgency outcomes. Large language models (LLMs) and generative AI are excluded from the triage workflow. The model returns exactly one output field, an integer urgency score from 0 through 100. The system derives the urgency band and applies its approved routing policy. The visit type comes from intake, and the scheduling system determines resources, duration, and slots. Authorized office staff may monitor scores and bands in staff views. Keep both scores and bands out of patient-facing responses, screens, notifications, and messages. Retain only approved audit data.
 - TRI-04: Model failure or malformed output sends the request to pending review. Validate outputs and audit model/version, decision and timestamps. Use a mock scoring engine before integrating the trained supervised model.
-- TRI-05: Preserve clinical escalation and referral for symptom-based requests independently of ML consent, availability, and score. Requests escalated under the approved clinical workflow must not proceed to routine scheduling. Emergency guidance must tell patients not to wait for portal scheduling and to seek emergency assistance. Clinical review and validation are mandatory before real deployment. A separate clinical safety screening component is outside the current scope.
+- TRI-05: Clinical escalation and referral for symptom-based requests must be available independently of ML consent, availability, and score. Apply the mandatory emergency safety override in TRI-07 when serious symptoms are reported. Clinical review and validation are required before operational use.
 - TRI-06: The model's role is limited to urgency scoring. Diagnosis, prescribing, booking confirmation, and clinical judgment remain outside its responsibilities. Clinical referral represents a handoff for further review.
+
+### TRI-07 — Mandatory Emergency Safety Override (T5)
+
+Serious symptoms that meet the approved emergency warning criteria must always trigger both immediate emergency guidance and referral to clinical staff. Examples for clinical review include chest pain, difficulty breathing, signs of stroke, and severe bleeding.
+
+- Evaluate reported warning signs independently of the ML triage engine and before automated scheduling. The override applies regardless of the ML score or band, whether consent is granted, declined, or unanswered, and whether the model is available, fails, or returns no result. Booking validation errors must never suppress emergency guidance or referral.
+- Give the patient immediate guidance to seek emergency medical assistance without waiting for an appointment or a staff response. Route the request to `REFERRED_TO_CLINICAL_STAFF` with the safety referral reason.
+- Block automated slot allocation, proposal creation, temporary holds, and booking confirmation while the override applies. A score, staff triage retry, or patient request for an alternative slot must never return an overridden request to automatic scheduling.
+- Persist an audit event linked to the appointment with the decision timestamp, safety decision, coded referral reason, and the identifier or version of the warning criterion that triggered it. Record the referral and when guidance was presented. Limit access to authorized staff and retain only approved audit data. The audit record must be available even when no ML assessment exists.
+- Obtain clinical approval for warning criteria and guidance before operational use.
+
+**Acceptance:** The same warning signs produce immediate guidance and referral with a low score, without consent, and when the model is unavailable or returns no result. In each case, automated scheduling stays blocked and the audit record is available without an ML assessment.
+
+**Implementation status:** Pending.
+
+**Original business requirement:** T5.
+
 
 | Score | Band | Proposed action |
 |---|---|---|

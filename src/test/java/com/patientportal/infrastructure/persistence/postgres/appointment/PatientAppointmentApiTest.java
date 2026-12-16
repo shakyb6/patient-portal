@@ -9,6 +9,7 @@ import com.patientportal.infrastructure.scheduling.ProposalHoldExpiryJob;
 import com.patientportal.application.appointment.StaffAppointmentAccess;
 import com.patientportal.application.appointment.StaffAppointmentMonitoringService;
 import com.patientportal.application.appointment.AppointmentRequestService;
+import com.patientportal.application.appointment.AppointmentSchedulingService;
 import com.patientportal.application.appointment.SlotGenerationService;
 import com.patientportal.application.identity.AuthenticationService;
 import com.patientportal.application.patient.PatientResourceCatalog;
@@ -58,12 +59,15 @@ import com.patientportal.domain.triage.model.UrgencyScore;
 import com.patientportal.domain.reservation.repository.ResourceReservationRepository;
 import com.patientportal.domain.reservation.model.ResourceReservationStatus;
 import com.patientportal.domain.triage.repository.TriageAssessmentRepository;
+import com.patientportal.infrastructure.triage.TriageHttpStub;
 import com.patientportal.infrastructure.security.BCryptPasswordHasher;
 import com.patientportal.infrastructure.security.JwtAccessTokens;
 import com.patientportal.infrastructure.security.PortalAuthenticationProvider;
 import com.patientportal.infrastructure.security.PortalJwtAuthenticationConverter;
 import com.patientportal.infrastructure.persistence.postgres.patient.entity.PatientJpaEntity;
 import com.patientportal.infrastructure.persistence.postgres.patient.repository.PatientJpaRepository;
+import com.patientportal.infrastructure.persistence.postgres.patient.adapter.PostgresPatientRepository;
+import com.patientportal.infrastructure.persistence.postgres.patient.mapper.PatientMapper;
 import com.patientportal.infrastructure.scheduling.AppointmentReminderJob;
 import com.patientportal.presentation.controller.PatientAppointmentController;
 import com.patientportal.presentation.controller.StaffAppointmentController;
@@ -105,6 +109,7 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
 import java.time.DayOfWeek;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -137,6 +142,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
@@ -155,7 +161,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringJUnitWebConfig(PatientAppointmentApiTest.Config.class)
 @TestPropertySource(properties = {"portal.jwt.secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "portal.appointments.holds-enabled=false"})
+        "portal.appointments.holds-enabled=false", "portal.appointments.demo-emergency-override=true"})
 @EnabledIfEnvironmentVariable(named = "APPOINTMENT_TEST_JDBC_URL", matches = "jdbc:postgresql:.*")
 class PatientAppointmentApiTest {
     private static final String APPOINTMENTS = "/api/patient/appointments";
@@ -193,6 +199,8 @@ class PatientAppointmentApiTest {
     @Autowired
     private SlotGenerationService slots;
     @Autowired
+    private AppointmentSchedulingService scheduling;
+    @Autowired
     private FacilityRepository facilities;
     @Autowired
     private RoomRepository rooms;
@@ -227,6 +235,103 @@ class PatientAppointmentApiTest {
         when(clinicClock.getZone()).thenReturn(ZoneOffset.UTC);
         when(clinicClock.instant()).thenAnswer(call -> bookingTime.get());
         mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(securityFilter).build();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"CONSULTATION,true,outage", "CONSULTATION,false,low",
+            "FOLLOW_UP,null,missing", "LAB,null,low"})
+    void safetyReferralSurvivesValidationAndIgnoresConsentAndEngine(
+            VisitType visit, String consent, String engineResponse) throws Exception {
+        String owner = patientToken();
+        String path = createDraft(owner);
+        if (engineResponse.equals("outage")) {
+            doThrow(new TriageEngineUnavailableException("Synthetic outage")).when(engine).score(any());
+        } else {
+            doReturn(engineResponse.equals("low") ? 1 : null).when(engine).score(any());
+        }
+        String intake = """
+                {"intake":{"visitType":"%s","reasonForVisit":"Possible chest pain"},
+                 "preferences":{"preferredDate":"%s"},
+                 "triageConsent":{"automatedTriageAccepted":%s,"informationConfirmed":false}}
+                """.formatted(visit, LocalDate.now().plusDays(100), consent);
+        mvc.perform(draftUpdate(path, owner, intake)).andExpect(status().isOk());
+        mvc.perform(bearer(post(path + "/submit"), owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REFERRED_TO_CLINICAL_STAFF"))
+                .andExpect(jsonPath("$.emergencyGuidance.message").isNotEmpty())
+                .andExpect(jsonPath("$.proposal").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.validationErrors[*].field").value(hasItem("preferredDate")))
+                .andExpect(jsonPath("$.safetyReferral").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$..urgencyScore").isEmpty());
+        verifyNoInteractions(engine, assessments, slots);
+        var saved = appointments.findById(appointmentId(path)).orElseThrow();
+        assertThat(saved.getSafetyReferral().criterionId()).isEqualTo("CHEST_PAIN");
+        assertThat(saved.getSafetyReferral().guidancePresentedAt()).isNull();
+        assertThat(saved.getReservationId()).isNull();
+        assertThat(assessments.findByAppointmentId(saved.getAppointmentId())).isEmpty();
+        mvc.perform(bearer(get(path), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.emergencyGuidance.message").isNotEmpty());
+    }
+
+    @Test
+    void safetyAuditAndReceiptPersistAndBookingCannotResumeWithLowAssessment() throws Exception {
+        String patient = UUID.randomUUID().toString();
+        String owner = patientToken(patient);
+        String office = staffToken(UserRole.OFFICE_STAFF);
+        String path = createDraft(owner);
+        String id = appointmentId(path);
+        String receipt = path + "/emergency-guidance/presented";
+        String staffPath = "/api/staff/appointments/" + id;
+        mvc.perform(bearer(post(receipt), owner)).andExpect(status().isConflict());
+        mvc.perform(draftUpdate(path, owner, validDraft().replace("Synthetic visit", "No chest pain, but trouble breathing.")))
+                .andExpect(status().isOk());
+        var draft = appointments.findById(id).orElseThrow();
+        Instant previous = Instant.now().minusSeconds(10);
+        assessments.save(TriageAssessment.start(UUID.randomUUID().toString(), id, previous)
+                .complete(new TriageResult(new UrgencyScore(0)), previous));
+
+        try (var executor = Executors.newFixedThreadPool(3)) {
+            var first = executor.submit(() -> mvc.perform(bearer(post(path + "/submit"), owner))
+                    .andExpect(status().isOk()).andReturn());
+            var second = executor.submit(() -> mvc.perform(bearer(post(path + "/submit"), owner))
+                    .andExpect(status().isOk()).andReturn());
+            var alternative = executor.submit(() -> mvc.perform(proposalAction(draft, "alternative", owner))
+                    .andExpect(status().isConflict()).andReturn());
+            first.get(10, TimeUnit.SECONDS);
+            second.get(10, TimeUnit.SECONDS);
+            alternative.get(10, TimeUnit.SECONDS);
+        }
+        var referred = appointments.findById(id).orElseThrow();
+        assertThat(referred.getSafetyReferral().criterionId()).isEqualTo("BREATHING_DIFFICULTY");
+        mvc.perform(get(staffPath)).andExpect(status().isUnauthorized());
+        mvc.perform(bearer(get(staffPath), owner)).andExpect(status().isForbidden());
+        mvc.perform(bearer(get(staffPath), office)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.safetyReferral.reasonCode").value("EMERGENCY_WARNING_SIGN"))
+                .andExpect(jsonPath("$.safetyReferral.criterionVersion").value("demo-v1"))
+                .andExpect(jsonPath("$.safetyReferral.decidedAt").isNotEmpty())
+                .andExpect(jsonPath("$.safetyReferral.referredAt").isNotEmpty());
+        mvc.perform(post(receipt)).andExpect(status().isUnauthorized());
+        expectNotFound(bearer(post(receipt), patientToken()));
+        mvc.perform(bearer(post(receipt), office)).andExpect(status().isForbidden());
+        mvc.perform(bearer(post(receipt), owner)).andExpect(status().isNoContent());
+        var presentedAt = appointments.findById(id).orElseThrow().getSafetyReferral().guidancePresentedAt();
+        assertThat(presentedAt).isNotNull();
+        mvc.perform(bearer(post(receipt), owner)).andExpect(status().isNoContent());
+        assertThat(appointments.findById(id).orElseThrow().getSafetyReferral().guidancePresentedAt())
+                .isEqualTo(presentedAt);
+        mvc.perform(bearer(get(staffPath), office)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.safetyReferral.guidancePresentedAt").isNotEmpty());
+        mvc.perform(retryTriage(referred, office)).andExpect(status().isConflict());
+        mvc.perform(proposalAction(referred, "alternative", owner)).andExpect(status().isConflict());
+        mvc.perform(proposalAction(draft, "accept", owner)).andExpect(status().isConflict());
+        assertThat(scheduling.findCandidates(id, BOOKING_NOW, BOOKING_DAY, BOOKING_DAY, 1)).isEmpty();
+        verifyNoInteractions(engine, slots);
+
+        var original = confirm(offered(patient, VisitType.CONSULTATION, bookingResources(), lifecycleSlot(10, 30)), owner);
+        setBookingTime(BOOKING_NOW.plusSeconds(1));
+        mvc.perform(rescheduleAction(original, referred, owner)).andExpect(status().isConflict());
+        assertStillBooked(original);
+        assertThat(appointments.findById(id).orElseThrow().getReservationId()).isNull();
     }
 
     @Test
@@ -578,7 +683,6 @@ class PatientAppointmentApiTest {
     @Test
     void competingSubmissionsRetryWithOneScoreAndOneAssessmentPerRequest() throws Exception {
         doReturn(true).when(holds).enabled();
-        doReturn(50).when(engine).score(any());
         var resources = bookingResources();
         var candidate = new AppointmentProposal(bookingSlot(10, 30), resources.doctorId(), null,
                 resources.roomId(), resources.facilityId());
@@ -595,21 +699,61 @@ class PatientAppointmentApiTest {
         String secondPath = createDraft(secondOwner);
         mvc.perform(draftUpdate(firstPath, firstOwner, validDraft())).andExpect(status().isOk());
         mvc.perform(draftUpdate(secondPath, secondOwner, validDraft())).andExpect(status().isOk());
-        try (var executor = Executors.newFixedThreadPool(2)) {
+        try (var fastApi = new TriageHttpStub(200, "{\"urgencyScore\":45}", Duration.ZERO);
+             var executor = Executors.newFixedThreadPool(2)) {
+            TriageEngine remote = fastApi.engine(Duration.ofSeconds(2));
+            doAnswer(call -> remote.score(call.getArgument(0))).when(engine).score(any());
             var first = executor.submit(() -> mvc.perform(bearer(post(firstPath + "/submit"), firstOwner))
                     .andExpect(status().isOk()).andReturn());
             var second = executor.submit(() -> mvc.perform(bearer(post(secondPath + "/submit"), secondOwner))
                     .andExpect(status().isOk()).andReturn());
             first.get(25, TimeUnit.SECONDS);
             second.get(25, TimeUnit.SECONDS);
+            assertThat(fastApi.requests()).hasSize(2);
         }
         var ids = List.of(appointmentId(firstPath), appointmentId(secondPath));
         assertThat(ids.stream().map(id -> appointments.findById(id).orElseThrow().getStatus()))
                 .containsExactlyInAnyOrder(AppointmentStatus.AWAITING_PATIENT_RESPONSE, AppointmentStatus.AWAITING_PROPOSAL);
         assertThat(reservations.findActiveByResource(new ResourceReference(ROOM, resources.roomId())))
                 .singleElement().satisfies(hold -> assertThat(ids).contains(hold.getAppointmentId()));
-        ids.forEach(id -> assertThat(assessments.findByAppointmentId(id)).hasSize(1));
+        ids.forEach(id -> assertThat(assessments.findByAppointmentId(id)).singleElement().satisfies(
+                assessment -> assertThat(assessment.getResult().orElseThrow().urgencyScore().value()).isEqualTo(45)));
         verify(engine, times(2)).score(any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "503, 0, ASSESSMENT_UNAVAILABLE",
+            "200, 0, ASSESSMENT_INVALID",
+            "200, 3000, ASSESSMENT_UNAVAILABLE"
+    })
+    void remoteFailurePersistsPendingReviewWithoutAProposalOrHold(
+            int statusCode, int delayMs, TriageReasonCode reason) throws Exception {
+        doReturn(true).when(holds).enabled();
+        var resources = bookingResources();
+        String owner = patientToken();
+        String path = createDraft(owner);
+        mvc.perform(draftUpdate(path, owner, validDraft())).andExpect(status().isOk());
+        String body = delayMs > 0 ? "{\"urgencyScore\":45}" : "{}";
+        try (var fastApi = new TriageHttpStub(statusCode, body, Duration.ofMillis(delayMs))) {
+            TriageEngine remote = fastApi.engine(Duration.ofMillis(delayMs > 0 ? 500 : 2000));
+            doAnswer(call -> remote.score(call.getArgument(0))).when(engine).score(any());
+
+            mvc.perform(bearer(post(path + "/submit"), owner)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("TRIAGE_PENDING"));
+            assertThat(fastApi.requests()).hasSize(1);
+        }
+        String id = appointmentId(path);
+        var stored = appointments.findById(id).orElseThrow();
+        assertThat(stored.getProposal()).isNull();
+        assertThat(stored.getReservationId()).isNull();
+        assertThat(reservations.findActiveByResource(new ResourceReference(ROOM, resources.roomId()))).isEmpty();
+        assertThat(assessments.findByAppointmentId(id)).singleElement().satisfies(assessment -> {
+            assertThat(assessment.getStatus()).isEqualTo(TriageAssessmentStatus.PENDING_REVIEW);
+            assertThat(assessment.getResult()).isEmpty();
+            assertThat(assessment.getAuditHistory().getLast().reasonCode()).isEqualTo(reason);
+        });
+        verifyNoInteractions(slots);
     }
 
     @Test
@@ -726,7 +870,8 @@ class PatientAppointmentApiTest {
                     assertThat(assessment.getStatus()).isEqualTo(TriageAssessmentStatus.COMPLETED);
                     assertThat(assessment.getResult().orElseThrow().urgencyScore().value()).isEqualTo(50);
                 });
-        verify(engine).score(new TriageEngine.Input(visitType));
+        verify(engine).score(new TriageEngine.Input(visitType, "Synthetic visit", null, null,
+                30, null, null, false, null, null));
     }
 
     private static SlotGenerationService generatorWithOneAvailableSlot() {
@@ -1474,6 +1619,62 @@ class PatientAppointmentApiTest {
     }
 
     @Test
+    void staffIdentityUsesOneBulkLookupForOnlyTheCurrentPage() throws Exception {
+        String patient = UUID.randomUUID().toString();
+        String offPage = UUID.randomUUID().toString();
+        String missing = UUID.randomUUID().toString();
+        String owner = patientToken(patient);
+        patientToken(offPage);
+        String office = staffToken(UserRole.OFFICE_STAFF);
+        String admin = staffToken(UserRole.ADMIN);
+        var adapter = new PostgresPatientRepository(patientRows, new PatientMapper());
+        when(patients.findAllById(any())).thenAnswer(call -> adapter.findAllById(call.getArgument(0)));
+        when(patients.findById(missing)).thenReturn(Optional.empty());
+        var time = BOOKING_NOW.plusYears(20);
+        var older = monitoredAppointment(offPage, VisitType.LAB, AppointmentStatus.VALIDATED, time, null);
+        var unresolved = monitoredAppointment(missing, VisitType.LAB, AppointmentStatus.VALIDATED, time.plusSeconds(1), null);
+        var first = monitoredAppointment(patient, VisitType.LAB, AppointmentStatus.VALIDATED, time.plusSeconds(2), null);
+        var newest = monitoredAppointment(patient, VisitType.LAB, AppointmentStatus.VALIDATED, time.plusSeconds(3), null);
+        String path = "/api/staff/appointments";
+        clearInvocations(patients);
+
+        mvc.perform(bearer(get(path).param("size", "3"), office)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].appointmentId",
+                        contains(newest.getAppointmentId(), first.getAppointmentId(), unresolved.getAppointmentId())))
+                .andExpect(jsonPath("$.items[0].patientId").value(patient))
+                .andExpect(jsonPath("$.items[0].patientName").value("Synthetic patient"))
+                .andExpect(jsonPath("$.items[1].patientName").value("Synthetic patient"))
+                .andExpect(jsonPath("$.items[2].patientId").value(missing))
+                .andExpect(jsonPath("$.items[2].patientName").doesNotHaveJsonPath());
+        verify(patients).findAllById(Set.of(patient, missing));
+        org.mockito.Mockito.verifyNoMoreInteractions(patients);
+        clearInvocations(patients);
+
+        mvc.perform(bearer(get(path).param("visitType", "LAB").param("status", "VALIDATED")
+                .param("size", "3").param("page", "1"), admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.page").value(1))
+                .andExpect(jsonPath("$.items[0].appointmentId").value(older.getAppointmentId()))
+                .andExpect(jsonPath("$.items[0].patientId").value(offPage));
+        mvc.perform(bearer(get(path + "/dashboard"), office)).andExpect(status().isOk());
+        mvc.perform(bearer(get(path).param("q", UUID.randomUUID().toString()), office))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalItems").value(0));
+        verify(patients).findAllById(argThat(ids -> ids.contains(offPage) && !ids.contains(patient) && !ids.contains(missing)));
+        org.mockito.Mockito.verifyNoMoreInteractions(patients);
+
+        mvc.perform(bearer(get(path + "/" + newest.getAppointmentId()), admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.appointment.patientId").value(patient))
+                .andExpect(jsonPath("$.appointment.patientName").value("Synthetic patient"));
+        mvc.perform(bearer(get(path + "/" + unresolved.getAppointmentId()), office)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.appointment.patientId").value(missing))
+                .andExpect(jsonPath("$.appointment.patientName").doesNotHaveJsonPath());
+        mvc.perform(bearer(get(path), owner)).andExpect(status().isForbidden());
+        mvc.perform(bearer(get(APPOINTMENTS), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].appointmentId").value(newest.getAppointmentId()))
+                .andExpect(jsonPath("$..patientName").isEmpty())
+                .andExpect(jsonPath("$..patientId").isEmpty());
+    }
+
+    @Test
     void staffSearchCountsSubmittedAppointmentsAndSortsPreciseTimestamps() throws Exception {
         String office = staffToken(UserRole.OFFICE_STAFF);
         String admin = staffToken(UserRole.ADMIN);
@@ -1627,7 +1828,9 @@ class PatientAppointmentApiTest {
     @CsvSource({"-1,TRIAGE_PENDING,MARKED_PENDING_REVIEW", "0,AWAITING_PATIENT_RESPONSE,COMPLETED",
             "81,REFERRED_TO_CLINICAL_STAFF,COMPLETED"})
     void staffRetryKeepsAssessmentAndUsesExistingRouting(int score, String appointmentStatus, String auditEvent) throws Exception {
-        var pending = monitoredAppointment(UUID.randomUUID().toString(), VisitType.CONSULTATION,
+        String patient = UUID.randomUUID().toString();
+        patientToken(patient);
+        var pending = monitoredAppointment(patient, VisitType.CONSULTATION,
                 AppointmentStatus.TRIAGE_PENDING, LocalDateTime.now().minusDays(1), new TriageConsent(true, true));
         var before = pendingAssessment(pending);
         String office = staffToken(score == 81 ? UserRole.ADMIN : UserRole.OFFICE_STAFF);
@@ -1642,6 +1845,8 @@ class PatientAppointmentApiTest {
         }
         mvc.perform(retryTriage(pending, office)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.appointment.appointment.status").value(appointmentStatus))
+                .andExpect(jsonPath("$.appointment.appointment.patientId").value(patient))
+                .andExpect(jsonPath("$.appointment.appointment.patientName").value("Synthetic patient"))
                 .andExpect(jsonPath("$.assessments[0].assessmentId").value(before.getAssessmentId()))
                 .andExpect(jsonPath("$.assessments[0].auditHistory[*].event",
                         contains("STARTED", "MARKED_PENDING_REVIEW", "RETRIED", auditEvent)));
@@ -1735,7 +1940,7 @@ class PatientAppointmentApiTest {
         var appointment = Appointment.restore(new AppointmentState(
                 id, patient, "REQ-" + id, null, status, new AppointmentIntake(type, "Synthetic request", null, null),
                 null, null, null, consent, null, submittedAt, updatedAt, submittedAt, null, List.of(),
-                null, null, null, null, null, null, null));
+                null, null, null, null, null, null, null, null));
         appointments.save(appointment);
         return appointment;
     }
@@ -2166,7 +2371,7 @@ class PatientAppointmentApiTest {
                 new AppointmentPreferences(null, resources.facilityId(),
                         BOOKING_DAY, slot.startTime().toLocalTime(), slot.endTime().toLocalTime()),
                 null, new TriageConsent(true, true), proposal, offeredAt, offeredAt, offeredAt, null, List.of(),
-                null, null, null, null, null, null, null));
+                null, null, null, null, null, null, null, null));
         appointments.save(appointment);
         return appointment;
     }

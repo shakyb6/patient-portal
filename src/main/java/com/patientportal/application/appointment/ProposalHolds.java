@@ -70,6 +70,10 @@ public class ProposalHolds {
     Optional<AppointmentProposal> tryHold(Appointment appointment, AppointmentProposal candidate) {
         var ids = resourceIds(candidate);
         locks.acquire(appointment.getPatientId(), resourceReferences(ids));
+        if (appointment.getSafetyReferral() != null || appointments.reloadById(appointment.getAppointmentId())
+                .map(saved -> saved.getSafetyReferral() != null).orElse(false)) {
+            return Optional.empty();
+        }
         Instant now = clock.instant();
         if (!canBook(appointment, candidate, now)) {
             return Optional.empty();

@@ -48,8 +48,16 @@ public class PatientAppointmentResponses {
         return appointments.stream().map(appointment -> AppointmentSummaryResponse.from(appointment, slots)).toList();
     }
 
-    public StaffAppointmentResponse staffDetail(Appointment appointment) {
-        return StaffAppointmentResponse.from(appointment, slotMapper());
+    public List<AppointmentSummaryResponse> staffSummaries(
+            List<AppointmentSummary> appointments, Map<String, String> names) {
+        var slots = slotMapper();
+        return appointments.stream()
+                .map(appointment -> AppointmentSummaryResponse.forStaff(appointment, slots, names.get(appointment.patientId())))
+                .toList();
+    }
+
+    public StaffAppointmentResponse staffDetail(Appointment appointment, String patientName) {
+        return StaffAppointmentResponse.from(appointment, slotMapper(), patientName);
     }
 
     private Function<AppointmentProposal, PatientProposal> slotMapper() {

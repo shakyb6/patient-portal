@@ -66,6 +66,11 @@ public class InMemoryPatientRepository implements PatientRepository {
     }
 
     @Override
+    public List<Patient> findAllById(Set<String> patientIds) {
+        return patientIds.stream().map(patients::get).filter(Objects::nonNull).toList();
+    }
+
+    @Override
     public Optional<Patient> findByEmail(String email) {
         return patients.values()
                 .stream()

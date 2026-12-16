@@ -8,6 +8,7 @@ import com.patientportal.config.DomainServiceConfig;
 import com.patientportal.domain.staff.repository.StaffRepository;
 import com.patientportal.application.triage.AppointmentTriageService;
 import com.patientportal.application.appointment.AppointmentRequestService;
+import com.patientportal.application.appointment.DemoEmergencyCriteria;
 import com.patientportal.application.appointment.command.UpdateAppointmentDraftCommand;
 import com.patientportal.application.appointment.exception.AppointmentAccessDeniedException;
 import com.patientportal.application.appointment.exception.AppointmentNotFoundException;
@@ -548,6 +549,7 @@ class PostgresAppointmentRepositoryTest {
             ResourceReservationJpaRepository.class, FacilityJpaRepository.class, PatientJpaRepository.class,
             NotificationJpaRepository.class})
     @Import({AppointmentMapper.class, PostgresAppointmentRepository.class, AppointmentRequestService.class,
+            DemoEmergencyCriteria.class,
             AppointmentSchedulingService.class, AutomaticAppointmentProposalService.class, AppointmentTriageService.class,
             PostgresTriageAssessmentRepository.class, TriageAssessmentMapper.class, MockTriageEngine.class,
             DomainServiceConfig.class, AppointmentBookingService.class, PostgresBookingLocks.class,

@@ -28,7 +28,8 @@ public record AppointmentResponse(
         @JsonInclude(JsonInclude.Include.NON_NULL) PatientProposal proposal,
         @JsonInclude(JsonInclude.Include.NON_NULL) ConfirmedBooking booking,
         @JsonInclude(JsonInclude.Include.NON_NULL) Lifecycle lifecycle,
-        @JsonInclude(JsonInclude.Include.NON_NULL) String originalAppointmentId
+        @JsonInclude(JsonInclude.Include.NON_NULL) String originalAppointmentId,
+        @JsonInclude(JsonInclude.Include.NON_NULL) EmergencyGuidance emergencyGuidance
 ) {
     public static AppointmentResponse from(Appointment appointment) {
         return from(appointment, null);
@@ -51,7 +52,12 @@ public record AppointmentResponse(
                 draft.intake(), draft.clinicalContext(), draft.preferences(), draft.resourceRequirements(),
                 draft.triageConsent(), errors, proposalVisible ? slot : null,
                 booked ? new ConfirmedBooking(appointment.getAppointmentNumber(), appointment.getConfirmedAt(), slot) : null,
-                Lifecycle.from(appointment), originalAppointmentId);
+                Lifecycle.from(appointment), originalAppointmentId,
+                appointment.getSafetyReferral() == null ? null : new EmergencyGuidance(
+                        "Seek emergency medical assistance now. Do not wait for an appointment or a staff response."));
+    }
+
+    public record EmergencyGuidance(String message) {
     }
 
     static List<FieldError> fieldErrors(Appointment appointment) {

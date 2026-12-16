@@ -17,10 +17,24 @@ export interface StaffCounts {
   countsByStatus: Record<string, number>
 }
 
+export type StaffAppointmentSummary = AppointmentSummary & {
+  patientId: string
+  patientName?: string
+}
+
 export interface StaffAppointment {
-  appointment: AppointmentSummary & { createdAt: string; submittedAt: string }
+  appointment: StaffAppointmentSummary & { createdAt: string; submittedAt: string }
   validationErrors: ValidationError[]
   lifecycle?: AppointmentRequest['lifecycle']
+  safetyReferral?: {
+    decision: string
+    reasonCode: string
+    criterionId: string
+    criterionVersion: string
+    decidedAt: string
+    referredAt: string
+    guidancePresentedAt: string | null
+  }
 }
 
 export interface TriageAssessment {

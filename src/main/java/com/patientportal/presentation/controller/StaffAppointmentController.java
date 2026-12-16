@@ -58,12 +58,14 @@ public class StaffAppointmentController {
             throw new ServletRequestBindingException("Appointment page offset is too large");
         }
         var results = monitoring.search(user, q, status, visitType, page, size);
-        return new StaffAppointmentResponse.SearchPage(responses.summaries(results.items()), page, size, results.totalItems());
+        return new StaffAppointmentResponse.SearchPage(
+                responses.staffSummaries(results.page().items(), results.patientNames()), page, size, results.page().totalItems());
     }
 
     @GetMapping("/{id}")
     public StaffAppointmentResponse detail(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id) {
-        return responses.staffDetail(monitoring.detail(user, id));
+        var detail = monitoring.detail(user, id);
+        return responses.staffDetail(detail.appointment(), detail.patientName());
     }
 
     @GetMapping("/{id}/triage")
@@ -76,7 +78,8 @@ public class StaffAppointmentController {
     public StaffAppointmentResponse.Retry retry(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
                                                 @Valid @RequestBody ProposalAction request) {
         var outcome = CandidateRetries.run(() -> monitoring.retry(user, id, request.expectedUpdatedAt()));
-        return new StaffAppointmentResponse.Retry(responses.staffDetail(outcome.appointment()),
+        return new StaffAppointmentResponse.Retry(
+                responses.staffDetail(outcome.detail().appointment(), outcome.detail().patientName()),
                 outcome.assessments().stream().map(StaffAppointmentResponse.Triage::from).toList());
     }
 

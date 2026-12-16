@@ -3,6 +3,161 @@
 
 # Patient Portal Progress
 
+## Patient identity on staff appointment screens
+
+- Recent appointments, filtered and paginated results, and appointment details show the patient's current full name and patient ID to authorized staff and administrators. Staff triage retry returns the same identity fields. A missing patient record leaves the appointment and its ID visible with “Name unavailable.” Patient-facing responses keep their existing shape.
+- The monitoring service fetches names for the distinct patient IDs on the requested page in one repository call. Counts and empty pages skip the lookup. Single appointment details reuse the existing lookup by patient ID. Existing ordering, pagination, authorization, and draft privacy are preserved. This change required no schema migration.
+- All six focused PostgreSQL API cases passed, including page-scoped lookups, role checks, the missing-name fallback, and triage retry. Frontend lint and build passed. Headless Edge verified recent and filtered results, detail navigation, and long names and IDs at mobile width using disposable PostgreSQL. [CURRENT_TASK.md](CURRENT_TASK.md)
+- The full Maven suite completed against disposable PostgreSQL with 513 passes, zero failures or errors, and one skip. The opt-in live FastAPI smoke test requires `PORTAL_TRIAGE_SMOKE_URL`, which was unset for this run.
+
+## Spring Boot FastAPI triage integration verified for local demos
+
+- Added a `RestClient` adapter behind `TriageEngine`. Explicit selection under the active `dev` profile uses loopback FastAPI with 500 ms connect and 2,000 ms read defaults. The mock remains the default. The adapter sends only clinical input fields, preserves nulls and empty lists, and routes HTTP failures and invalid scores to the existing pending-review audit reasons. [Local setup](ai-triage/api/README.md)
+- Verified over live HTTP that Spring Boot received a score of 45 from the saved Random Forest, bypassed FastAPI for a T5 referral, persisted pending review during an outage, and returned the mock score of 50 after switching engines. The model and dataset SHA-256 hashes match the previous verification. [Bundle and model provenance](ai-triage/model/random_forest_text_age/README.md)
+- All 513 Maven tests and six FastAPI tests passed. The Maven run included all 123 PostgreSQL appointment API cases and 29 adapter and engine-selection cases. Competing submissions scored once each, and HTTP errors, malformed scores and timeouts created no proposal or reservation. Submission calls the engine before acquiring proposal holds. Staff retry keeps the patient lock while waiting for the response.
+- The integration is limited to local synthetic data. The bundle identified zero of 199 validation emergencies. Clinical approval, production privacy controls and persisted per-attempt model-version auditing remain outside this demo.
+
+## Random Forest FastAPI demo verified
+
+- Added a local `POST /predict` endpoint that loads the saved text-plus-age bundle once at startup. The API accepts Spring Boot clinical input fields, validates medication consistency and returns only the integer `urgencyScore` using the fixed mappings 15, 45, 70 and 90. Invalid input and inference failures return sanitized HTTP 422 and 503 responses. [Startup, example request and tests](ai-triage/api/README.md)
+- Passed all six API test methods with the pinned dependencies and all 12 targeted Maven triage tests. Verified the documented cough example on `127.0.0.1:8000` and confirmed rejection of both medication contradictions and malformed JSON. Checked the saved bundle and CSV against their pre-implementation SHA-256 hashes.
+- Restricted the endpoint to local synthetic demos because the model correctly identified zero of 199 validation emergencies. This work covered inference only, with no retraining or application integration.
+
+## Random Forest text-plus-age bundle verified for synthetic demos
+
+- Reproduced the selected fit once and saved the fitted classifier, preprocessing, ordered feature indices and class mapping in `bundle.joblib`. The reproduced fit matched all 16 reference confusion matrix cells and all eight recorded short-input predictions. [Bundle](ai-triage/model/random_forest_text_age/bundle.joblib)
+- Reloaded the bundle in a fresh Python process and matched all 798 validation predictions and all eight synthetic probes. Checked Spring Boot field names, missing or null optional fields, empty lists, visit types and medication consistency. All 12 targeted `TriageValueObjectsTest` tests passed. The CSV, test groups and application APIs were outside the export work. [Bundle guide](ai-triage/model/random_forest_text_age/README.md)
+- The bundle is restricted to synthetic demos. Validation macro F1 was 0.5445, with 7 false emergencies among 599 non-emergency cases and zero correctly classified emergencies out of 199. Of the missed emergencies, 67 were classified as SOON and 132 as URGENT.
+
+## Random Forest triage feature comparison verified
+
+- Compared text only, text plus age and the existing full feature set on the original 2,403 training and 798 validation rows from 36 and 12 scenario groups. Reproduced every cell of the full-feature validation matrix. Verified the Spring Boot field mapping, missing optional fields and medication validation. The source CSV remained intact and test groups stayed outside preparation and inference. [Executed notebook](ai-triage/notebooks/triage_random_forest_feature_comparison.ipynb)
+- Validation macro F1 was 0.4758 for text only, 0.5445 for text plus age, and 0.4395 for the full baseline. False emergencies were 0, 7 and 55 out of 599 non-emergency records. The full baseline's false calls were concentrated in the severe mental-status group. Text plus age produced its false calls in the severe injury group.
+- Every variant missed all 199 validation emergencies across the same three groups. Each sent 67 to SOON and 132 to URGENT. All eight short probes processed successfully. Text plus age is the strongest offline variant on this validation split, and the emergency errors preclude an integration recommendation. Verified five executed cells, 12 saved tables, all three matrices and all 12 targeted Maven tests.
+
+## Triage CSV model comparison verified offline
+
+- Executed one notebook comparing unweighted Random Forest and CPU XGBoost on the same 36 training, 12 validation and 12 test scenario groups. Verified the CSV SHA-256, no cross-split normalized intake matches, training-only preprocessing and the Java intake field mapping. Tested missing optional fields and portal medication rules. Duration stayed outside the predictors because its units were strongly associated with the training labels. [Executed notebook](ai-triage/notebooks/triage_csv_model_comparison.ipynb)
+- Random Forest ranked first on validation with 0.4395 macro F1 and 55/599 false emergencies (9.18%). XGBoost reached 0.2714 macro F1 and 199/599 false emergencies (33.22%). Both missed all 199 validation emergencies. On the separate test split, Random Forest reached 0.6536 macro F1, detected 67/200 emergencies, sent 67 emergency cases to ROUTINE, and flagged 67/599 non-emergency cases as EMERGENCY.
+- Both models processed all eight short synthetic inputs. Bare fever, headache and cough had no assigned expected band and produced no EMERGENCY predictions. The five examples with scripted labels produced two mismatches per model. Verified seven notebook code cells, 19 saved tables, three confusion matrices, and all 12 targeted Maven tests. The CSV, existing bundle, FastAPI and Spring Boot were left unchanged.
+
+## Demo FastAPI triage service verified
+
+- Added the local synthetic `POST /predict` endpoint under `ai-triage/api/`. Startup checks the saved artifact hashes, compatible runtime, feature schema and class order, then loads the model and fitted preprocessor once per process. Successful responses contain only `urgencyScore` with fixed scores 15, 45, 70 and 90. [API guide](ai-triage/api/README.md)
+- Matched portal medication validation. A true flag requires a nonempty list. A false flag accepts an omitted, null or empty list. Other optional inputs preserve the existing preprocessing distinctions. Invalid requests and inference failures return sanitized HTTP 422 and 503 responses.
+- Verified all 10 API tests with the pinned dependencies, including all four predictions, repeated requests, bad-bundle startup and error responses. The Uvicorn HTTP smoke test on `127.0.0.1:8000` returned the score-only response and rejected both contradictory medication cases. All 12 targeted Maven tests passed. The saved bundle stayed intact. The service used inference only, with zero frozen-test access or portal integration.
+
+## AI triage workspace rename verified
+
+- Renamed the active workspace to `ai-triage/` and grouped files under `data/`, `notebooks/`, `model/`, `scripts/`, `tests/` and `reports/`. The fitted model, transformer, metadata and feature helper are together in `model/`. Reserved `ai-triage/api/` for the FastAPI follow-up. [Workspace guide](ai-triage/README.md)
+- Verified all 37 files byte for byte on the local branch `archive/offline-triage-before-ai-triage` at commit `de466a8584570d41ac68e60a84492dd2c5670fa4` before removing five obsolete experiment files and one Python cache from the active tree. The current branch and index were preserved. [Archive retrieval](ai-triage/README.md#git-archive)
+- Regenerated the 800- and 5,000-record datasets in an isolated copy and matched their bytes, published SHA-256 hashes, and split assignments. The original ordered frozen bytes and saved predictions matched their hashes. Catalog provenance hashes were refreshed for documentation link edits. Verified both release validators, the narrative validator, all 10 Node tests, and all 12 targeted Maven tests. [Release manifest](ai-triage/data/v0.3-5000/manifest.json)
+- Verified unchanged model and preprocessing hashes and exact prediction parity for 30 smoke cases and three validation cases. The five active notebooks retain their saved outputs. The moved smoke notebook ran from its new directory, and the frozen evaluation notebook rebuilt its report from saved predictions. The verification used inference only and left the model and application code intact.
+
+## T5 mandatory emergency override verified in demo mode
+
+- Added a versioned provisional warning check to appointment submission. Clearly scoped denials preserve the normal path, and recognized warnings with uncertain wording trigger immediate patient guidance and `REFERRED_TO_CLINICAL_STAFF`. This path runs independently of ML, consent and booking validation outcomes, and blocks automatic scheduling and staff retry. Ordinary referrals and booking workflows keep their existing paths.
+- Added seven nullable appointment audit columns for the decision, reason, criterion identifier and version, decision time, referral time and first guidance presentation. The owner-only receipt records the first portal presentation under the existing patient lock. Staff see the audit in appointment details even when there is no triage assessment. The demo handoff uses the existing staff monitoring queue.
+- Verified concurrent submissions and alternative requests, stale proposal acceptance, retry with a low prior score, reservation preservation on blocked rescheduling, and patient and staff access boundaries. All 481 Maven tests passed against disposable PostgreSQL 18.6. Frontend lint and build passed, and headless Edge verified submission guidance, revisiting the details, receipt persistence and staff audit display.
+- `PORTAL_DEMO_EMERGENCY_OVERRIDE` defaults to false. Clinical approval is pending for the warning criteria, guidance and operational handoff. [CURRENT_TASK.md](CURRENT_TASK.md)
+
+## One-time weighted XGBoost frozen test evaluation verified
+
+- Verified the saved bundle and the frozen tail hash, then scored the 136 frozen records from six synthetic families in one inference batch. All 136 received predictions. The model, preprocessing and dataset remained unchanged. The evaluation used zero retraining or tuning. [Saved predictions](ai-triage/reports/triage_weighted_xgboost_frozen_predictions.json)
+- Exact-band and balanced accuracy were both 37.50% (51/136 exact matches). Macro F1 was 0.3195, multiclass log loss was 1.8917, and macro one-vs-rest ROC AUC was 0.7709. EMERGENCY recall was 100% (34/34) and precision was 28.81% (34/118). [Executed notebook](ai-triage/notebooks/triage_weighted_xgboost_frozen_evaluation.ipynb)
+- Under-triage was 1/136 (0.74%), a SOON-to-ROUTINE prediction. No EMERGENCY cases were downgraded. Over-triage was 84/136 (61.76%), all false EMERGENCY predictions. These comprised 32 ROUTINE, 25 SOON and 27 URGENT records, or 82.35% of non-emergency test records and 71.19% of the model's EMERGENCY predictions.
+- Verified hand-counted metric fixtures and independently reconciled the reported results from the saved predictions without another inference run or frozen read. All 12 targeted `TriageValueObjectsTest` tests passed. Results describe this small, family-grouped synthetic test.
+
+## Weighted XGBoost bundle and 30-case smoke test verified
+
+- Reproduced the selected weighted XGBoost once on the original 3,888 training rows and matched all 16 reference confusion-matrix cells on 976 validation rows. Saved the fitted model, fitted preprocessing and metadata with artifact hashes. Reloaded the bundle and verified identical validation predictions. [Bundle metadata](ai-triage/model/bundle.json)
+- Scored all 30 synthetic cases. Exact-band accuracy was 20/30 (66.67%), with seven false emergencies (three ROUTINE, two SOON and two URGENT) and zero runtime errors. Minimal inputs with `takingMedication` scored 10/10, mixed optional fields 7/10 and populated inputs 3/10. These case groups differ in narratives and variants, so the results do not isolate the effect of optional fields. [Executed notebook](ai-triage/notebooks/triage_weighted_xgboost_smoke_test.ipynb) · [Fixture](ai-triage/tests/triage_smoke_cases.jsonl)
+- Verified all 30 predictions using a separate inference-only batch reload and passed all 12 targeted `TriageValueObjectsTest` tests. The published release and application code were unchanged. The experiment used no tuning or frozen test access.
+
+## Targeted triage narrative and negation experiments verified
+
+- Authored 36 training-only rewrites across 12 eligible variants in 11 families. Eighteen are hard negatives across ROUTINE, SOON and URGENT, and 18 are EMERGENCY narratives. Replaced repeated wording in memory, increasing distinct training narratives from 1,330 to 1,366 while retaining 972 records per band. Verified catalog consistency, duplicate and leakage checks, and the three closest validation wording matches (maximum trigram Jaccard 0.054). [Training supplement (Git archive)](ai-triage/README.md#git-archive)
+- Compared both experiments with the saved weighted XGBoost matrix on the same 976 validation rows. Rewrites alone reduced false emergencies from 189 to 183 and raised macro F1 from 0.6137 to 0.6315. EMERGENCY recall fell from 91.39% to 88.11%, overall downgrades rose from 105 to 115, and upgrades fell from 262 to 237. [Executed notebook (Git archive)](ai-triage/README.md#git-archive)
+- Adding the negation feature raised EMERGENCY recall to 95.08% and reduced EMERGENCY-to-URGENT downgrades from 18 to nine versus the saved reference. False emergencies rose to 203, precision fell to 53.33%, macro F1 fell to 0.5962, and URGENT downgrades rose from 24 to 33. Overall downgrades fell to 102 and upgrades rose to 273. Each run sent three EMERGENCY rows to ROUTINE across one distinct shunt narrative and zero to SOON. Retained the saved model as the balanced offline candidate.
+- Verified five executed notebook cells, six tables, seven negation fixtures and all 12 targeted `TriageValueObjectsTest` tests. The published dataset and application code remained unchanged. Both runs used fixed validation rows and training-only feature fitting, and the frozen test rows remained sealed. The validation comparison is exploratory.
+
+## Weighted XGBoost validation error analysis verified
+
+- Reproduced only the selected weighted XGBoost configuration using 3,888 training rows and scored 976 aligned validation rows. All 16 confusion-matrix cells matched the prior run. Verified six executed code cells, seven saved tables and all 12 tests in `TriageValueObjectsTest`. The release was read through the development boundary and the 136 frozen test records were left sealed. The dataset and application code were unchanged. [Executed notebook](ai-triage/notebooks/triage_weighted_xgboost_error_analysis.ipynb)
+- Reviewed 189 false EMERGENCY predictions across 76 distinct normalized narratives. Actual bands were ROUTINE (88), SOON (45) and URGENT (56). All three severe EMERGENCY-to-ROUTINE rows share one cerebrospinal fluid shunt narrative. There were zero EMERGENCY-to-SOON and 18 EMERGENCY-to-URGENT downgrades. EMERGENCY precision was 54.13% and recall was 91.39%.
+- Recommended independently authored hard negatives and more varied severe accounts within eligible training families, followed by a small clause-scoped negation feature experiment. The findings come from grouped synthetic validation, where repeated wording limits case diversity. The recommendations preserve the held-out families and report both record and distinct narrative error counts.
+
+## Balanced offline triage model review verified
+
+- Reviewed all eight configurations using saved validation outputs. Weighted XGBoost ranked first under the approved balance rule, with 91.39% EMERGENCY recall, 0.6137 macro F1, 24 URGENT downgrades, and 105/976 overall under-triage. The recall-first Random Forest remains a comparison point. [Balanced model review](ai-triage/reports/TRIAGE_BALANCED_MODEL_REVIEW.md)
+- Weighted XGBoost had 189 false EMERGENCY predictions, versus 128 for the Random Forest baseline and 288 for the recall-first Random Forest. All three had three severe EMERGENCY-to-ROUTINE downgrades and no EMERGENCY-to-SOON downgrades. Reconciled the four saved confusion matrices and documented where false-positive detail is unavailable.
+- Verified all eight metric summaries against the saved counts. No models were retrained, no predictions rerun, and the dataset and frozen test set were not accessed. The recommendation remains limited to synthetic validation.
+
+
+## Offline triage optimization verified
+
+- Executed all eight fixed CPU configurations in Jupyter. Both historical baselines reproduced on the existing 976-row validation split. Ranking used EMERGENCY recall, fewer URGENT downgrades, then macro F1. [Executed optimization and error review (Git archive)](ai-triage/README.md#git-archive)
+- Random Forest with depth 24, minimum leaf size 2 and severity weights ranked first. Versus its baseline, EMERGENCY recall rose from 90.57% to 93.85%, URGENT downgrades fell from 34 to 11, and overall under-triage fell from 150 to 76. The trade-off was lower macro F1 (0.6125 to 0.4923), lower EMERGENCY precision (63.32% to 44.29%), and more false EMERGENCY predictions (128 to 288). EMERGENCY-to-ROUTINE downgrades stayed at three.
+- XGBoost with weights alone led its family on the agreed ranking, with 91.39% EMERGENCY recall, 24 URGENT downgrades, 105 overall downgrades, and 0.6137 macro F1. The highest macro F1 overall was the XGBoost baseline (0.6710). The high-urgency error review documented corrected, new and remaining downgrades and distinguished corrections that became over-triage.
+- Verified matrix totals and rate calculations, hand-counted fixtures, saved notebook outputs, read-only release validation, and all 12 targeted Maven tests. The source and frozen-test digests match, with the 136 frozen records used for integrity checks only. No application code changed. These are synthetic validation results.
+
+
+## Offline triage classifier comparison verified
+
+- Trained Logistic Regression, Random Forest and CPU XGBoost once on the same 3,888-row training split using the verified sparse preprocessing. Compared all models on 976 validation rows. The executed notebook includes per-band precision and recall, macro F1, confusion matrices, and under-triage counts and rates. [Executed comparison (Git archive)](ai-triage/README.md#git-archive)
+- Random Forest is the offline candidate under the agreed ranking, with 23 EMERGENCY and 34 URGENT downgrades, 62.40% accuracy, 0.6125 macro F1, and 150 of 976 under-triaged. XGBoost had higher accuracy (67.83%) and macro F1 (0.6710) and fewer downgrades overall (141), with 25 EMERGENCY and 35 URGENT downgrades. Logistic Regression had 62.60% accuracy, 0.6293 macro F1, and 223 downgrades overall.
+- Verified metric calculations against all three confusion matrices and hand-counted fixtures. Read-only release validation and all 12 targeted Maven tests passed. Dataset and frozen test checksums match. The 136 frozen rows were used only for integrity checks, and no application code changed. The comparison uses grouped synthetic validation and does not establish independent or clinical performance.
+
+
+## Offline triage preprocessing verified
+
+- Executed the Scikit-learn notebook in a fresh Python 3.12 kernel. Word unigram and bigram TF-IDF, one-hot schema states, and scaled age and history counts produce 17,489 sparse columns. The matrices retain 3,888 training, 976 validation, and 136 frozen test rows, with the four-class urgency band held separately. [Executed notebook](ai-triage/notebooks/triage_preprocessing.ipynb)
+- Verified training-only document frequencies and numerical moments, and unchanged fitted state after held-out transforms. Fixtures cover negation, unknown categories, and null, empty, and false distinctions. Structured duration and its presence flag remain outside the predictors because all 59 populated development values occur in one band.
+- Notebook checks, read-only release validation and all 12 targeted Maven score tests passed. Source and frozen test checksums and family assignments match the verified release. No model was trained and no application code changed.
+
+
+## 5,000-record synthetic triage release verified offline
+
+- Generated the separate seed-42 release with 1,250 records per urgency band, split into 3,888 training, 976 validation, and 136 frozen test records. The original and frozen subset checksums matched, family assignments were preserved, and all 14 flagged variants were excluded. [Release and reproduction commands](ai-triage/data/v0.3-5000/README.md)
+- Reused the 800 existing drafts, retained 56 eligible inherited patient-language drafts and authored 847 additional narratives. The 4,864 development records cover 1,703 distinct narratives across 88 families and 144 variants. Verified record uniqueness, the three-record wording reuse cap, required schema and context, and reproducibility. The closest train–validation lexical match was 0.075 and involved distinct clinical fact patterns. [Validation report](ai-triage/reports/v0.3-5000/validation-report.json)
+- Executed the compact notebook in a fresh kernel and checked five cells, eight tables, and three charts. Structured duration was available for 59 development records. All 10 existing offline tests, four release rejection fixtures, and 12 targeted Maven score tests passed. No models were trained and no application code changed. [Executed notebook](ai-triage/notebooks/triage_eda_v0.3.ipynb)
+
+
+## Synthetic triage v0.3 narrative expansion in progress
+
+- The approved 200-narrative pilot is unchanged. Added 600 new drafts in six batches, reaching 800 drafts across 32 unflagged variants. The remaining 142 unflagged variants need 3,550 drafts. All 14 flagged variants remain on hold. [Batch validation report](ai-triage/reports/NARRATIVE_POOL_VALIDATION_V0.3.md)
+- Checked new batch anchors and reviewed wording flagged by the fact-cue screen. The read-only validator and seven rejection fixtures passed. Across 150,000 train–validation wording pairs the maximum lexical similarity was 0.075, and the closest clinical look-alikes were reviewed. Independent clinical and editorial review remains pending.
+- The original 800-record dataset and ordered 136-record frozen test subset matched their recorded checksums. No final dataset was generated, no models were trained, and no application code changed.
+
+
+## Synthetic triage v0.3 narrative pilot verified
+
+- Flagged 14 variants for clinical review and documented look-alike families and partition boundaries. The proposed scores and frozen test records were preserved. [Catalog review](ai-triage/reports/CATALOG_V0.3_REVIEW.md)
+- Authored a 200-narrative pilot for eight variants, with 25 drafts per variant. The read-only audit and six rejection fixtures passed. No normalized duplicate, complete rationale copy, or explicit leakage was detected. The highest overlap across 10,000 train–validation wording pairs was 0.032. The original dataset and test subset digests matched. [Narrative validation report](ai-triage/reports/NARRATIVE_POOL_VALIDATION_V0.3.md)
+- The 10,000-record release remains pending. The other 180 development variants need at least 4,500 additional drafts, followed by independent narrative review and adjudication of the held labels. The existing schema and application implementation were preserved.
+
+
+## Synthetic triage expansion catalog ready for review
+
+- Drafted catalog v0.3 with 64 new families across 15 clinical domains. Combined with the 36 inherited families, the proposal covers 100 families and 200 variants, with 74 training, 20 validation and six frozen test families. Checked score bands, visit-type coverage, and normalized wording overlap. [Catalog v0.3](TRIAGE_SCENARIO_CATALOG_V0.3.md)
+- Verified the original 800-record release and its 136 ordered test lines against their existing SHA-256 digests. Reviewed the closest catalog fact patterns and documented the distinctions for reviewers. Clinical review and narrative-level overlap checks are pending.
+- Documented a separate, deferred independent evaluation dataset with independent authorship, adjudication and a sealed release. Dataset generation awaits catalog review. [Future evaluation task](ai-triage/reports/INDEPENDENT_EVALUATION_TASK.md)
+
+
+## Synthetic triage exploratory analysis verified
+
+- Executed the offline Jupyter notebook in a fresh Python 3.12 kernel. Verified all 10 code cells, 21 tables and 5 charts. Explored 528 training and 136 validation records, and used the 136 grouped test records only for release integrity. The read-only validator passed and the dataset and test checksums were unchanged. [Executed notebook (Git archive)](ai-triage/README.md#git-archive)
+- Found 120 normalized narratives across 664 explored records and 320 records whose intake wording exactly matches the normalized scenario rationale. Explicit label and catalog ID checks found zero hits. Negation, third-person wording, and reported duration showed shifts by urgency band and partition. These observations reflect a small synthetic catalog.
+- Recommended approximately 100 reviewed families for a 10,000-record release, richer independently authored narratives, and explicit coverage of negation and context. The proposal preserves the six original test families and all 136 test records. Dataset generation, model training, and application changes are outside this analysis.
+
+
+## Synthetic triage dataset verified offline
+
+- Implemented the standalone generator and validator using catalog v0.2. The seed-42 release contains 800 JSONL records, 200 per urgency band, across 36 families and 72 variants. Families remain intact across the 528 train, 136 validation, and 136 test records. Both visit types appear in each band and partition. [Offline dataset and commands](ai-triage/README.md)
+- Verified clinical context and medication tuples, nullable fields and arrays, score and catalog alignment, normalized uniqueness, explicit label leakage checks, and cross-partition narrative overlap. A second run reproduced the dataset and report byte for byte. Remaining class-concentrated wording and unsupported cases are documented. [Validation report](ai-triage/reports/v0.2-800/validation-report.json)
+- All 10 offline generator and validator tests and 12 targeted Maven urgency value-object tests passed. Clinical review and representative evaluation remain required for operational use. No models were trained and no backend or frontend code changed.
+
+
 ## Temporary proposal holds
 
 - PostgreSQL stores a temporary `ResourceReservation` with each new proposal. The hold lasts up to 30 minutes by default and ends no later than slot start. Live holds block overlapping exclusive resources and offers for the same patient. Facilities remain shared. At the deadline, availability opens immediately and scheduled cleanup clears the expired proposal.
@@ -283,6 +438,7 @@ Compared [SPECIFICATION.md](SPECIFICATION.md), [AGENTS.md](AGENTS.md), and [CURR
 ### Pending
 
 - **Trained ML and clinical handoff (TRI-01–06).** The internal mock workflow and assessment persistence are verified. Approved clinical inputs and privacy checks for real inference, trained model integration, and the clinical escalation and handoff workflow remain pending.
+- **Emergency safety override (T5 / TRI-07).** Specification updated. Serious symptoms must trigger immediate emergency guidance and clinical referral regardless of ML score, consent, or availability. The override blocks automated scheduling and requires an appointment-linked audit record. Clinical approval of warning criteria and implementation remain pending. [Specification §8](SPECIFICATION.md#tri-07--mandatory-emergency-safety-override-t5)
 - **Records (REC).** Production ingestion of bills and lab reports remains pending.
 - **Deployment (§§3, 13–14).** Deployment CORS settings, controlled schema migrations, and production privacy and clinical readiness checks are pending.
 

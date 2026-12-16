@@ -113,6 +113,6 @@ class AutomaticAppointmentProposalServiceTest {
         return Appointment.restore(new AppointmentState(
                 "appointment", "patient", "request", null, status, new AppointmentIntake(visit, "Synthetic", null, null),
                 null, null, requirements, new TriageConsent(null, true), null, NOW, NOW, NOW,
-                null, List.of(), null, null, null, null, null, null, null));
+                null, List.of(), null, null, null, null, null, null, null, null));
     }
 }

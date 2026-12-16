@@ -20,6 +20,7 @@ import com.patientportal.domain.identity.repository.UserAccountRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
@@ -34,19 +35,23 @@ public class AppointmentRequestService {
     private final UserAccountRepository accountRepository;
     private final AutomaticAppointmentProposalService proposals;
     private final AppointmentTriageService triage;
+    private final DemoEmergencyCriteria emergencyCriteria;
+    private final BookingLocks locks;
 
     public AppointmentRequestService(
             AppointmentRepository appointmentRepository,
             AppointmentValidationService validationService,
             UserAccountRepository accountRepository,
             AutomaticAppointmentProposalService proposals,
-            AppointmentTriageService triage
+            AppointmentTriageService triage, DemoEmergencyCriteria emergencyCriteria, BookingLocks locks
     ) {
         this.appointmentRepository = appointmentRepository;
         this.validationService = validationService;
         this.accountRepository = accountRepository;
         this.proposals = proposals;
         this.triage = triage;
+        this.emergencyCriteria = emergencyCriteria;
+        this.locks = locks;
     }
 
     @Transactional
@@ -176,6 +181,18 @@ public class AppointmentRequestService {
 
         ensureActivePatientAccount(user);
 
+        if (appointment.getSafetyReferral() != null) {
+            return appointment;
+        }
+        var warning = emergencyCriteria.match(appointment.getIntake());
+        if (warning.isPresent()) {
+            appointment = lockAndReload(appointment);
+            if (appointment.getSafetyReferral() != null) {
+                return appointment;
+            }
+            warning = emergencyCriteria.match(appointment.getIntake());
+        }
+
         LocalDateTime currentTime = LocalDateTime.now();
 
         String requestReference =
@@ -187,15 +204,19 @@ public class AppointmentRequestService {
 
         appointment.submit(requestReference, currentTime);
 
-        ValidationResult internalResult =
-                appointment.validateRequest(currentTime);
-
         ValidationResult externalResult =
                 validationService.validate(
                         appointment,
                         currentTime
                 );
+        if (warning.isPresent()) {
+            appointment.referForSafety(warning.get(), DemoEmergencyCriteria.VERSION, Instant.now(),
+                    externalResult, currentTime);
+            appointmentRepository.save(appointment);
+            return appointment;
+        }
 
+        ValidationResult internalResult = appointment.validateRequest(currentTime);
         if (internalResult.isValid() && externalResult.isValid()) {
             appointment.markValidated(externalResult, currentTime);
             if (appointment.hasDeclinedMlTriage()) {
@@ -216,6 +237,20 @@ public class AppointmentRequestService {
         appointmentRepository.save(appointment);
 
         return appointment;
+    }
+
+    @Transactional
+    public void recordEmergencyGuidancePresentation(AuthenticatedUser user, String appointmentId) {
+        Appointment appointment = lockAndReload(findOwnedForMutation(user, appointmentId));
+        if (appointment.recordEmergencyGuidancePresentation(Instant.now())) {
+            appointmentRepository.save(appointment);
+        }
+    }
+
+    private Appointment lockAndReload(Appointment appointment) {
+        locks.acquire(appointment.getPatientId(), List.of());
+        return appointmentRepository.reloadById(appointment.getAppointmentId())
+                .orElseThrow(() -> new AppointmentNotFoundException("Appointment not found"));
     }
 
     @Transactional

@@ -3,6 +3,7 @@ package com.patientportal.infrastructure.persistence.postgres.appointment.mapper
 import com.patientportal.domain.appointment.model.*;
 import com.patientportal.infrastructure.persistence.postgres.appointment.entity.AppointmentJpaEntity;
 import com.patientportal.infrastructure.persistence.postgres.appointment.entity.AppointmentJpaValues;
+import com.patientportal.infrastructure.persistence.postgres.appointment.entity.SafetyReferralEmbeddable;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
@@ -16,7 +17,7 @@ import static com.patientportal.infrastructure.persistence.postgres.appointment.
 public class AppointmentMapper {
     public AppointmentSummary toSummary(AppointmentJpaEntity entity) {
         var intake = entity.getIntake();
-        return new AppointmentSummary(entity.getAppointmentId(), entity.getRequestReference(),
+        return new AppointmentSummary(entity.getAppointmentId(), entity.getPatientId(), entity.getRequestReference(),
                 entity.getAppointmentNumber(), intake == null ? null : intake.visitType(), entity.getStatus(),
                 toLocalDateTime(entity.getCreatedAt()), toLocalDateTime(entity.getUpdatedAt()),
                 toLocalDateTime(entity.getSubmittedAt()), toLocalDateTime(entity.getConfirmedAt()),
@@ -50,7 +51,7 @@ public class AppointmentMapper {
                 entity.getReplacementAppointmentId(),
                 toLocalDateTime(entity.getRescheduledAt()),
                 toLocalDateTime(entity.getCompletedAt()),
-                toLocalDateTime(entity.getNoShowMarkedAt())));
+                toLocalDateTime(entity.getNoShowMarkedAt()), toSafetyReferral(entity.getSafetyReferral())));
     }
 
     public void updateEntity(AppointmentState state, AppointmentJpaEntity entity) {
@@ -80,6 +81,21 @@ public class AppointmentMapper {
         entity.setRescheduledAt(PreciseTimestamp.from(state.rescheduledAt()));
         entity.setCompletedAt(PreciseTimestamp.from(state.completedAt()));
         entity.setNoShowMarkedAt(PreciseTimestamp.from(state.noShowMarkedAt()));
+        var referral = state.safetyReferral();
+        entity.setSafetyReferral(referral == null ? null : new SafetyReferralEmbeddable(
+                SafetyReferral.DECISION, SafetyReferral.REASON, referral.criterionId(), referral.criterionVersion(),
+                referral.decidedAt(), referral.referredAt(), referral.guidancePresentedAt()));
+    }
+
+    private static SafetyReferral toSafetyReferral(SafetyReferralEmbeddable stored) {
+        if (stored == null) {
+            return null;
+        }
+        if (!SafetyReferral.DECISION.equals(stored.decision()) || !SafetyReferral.REASON.equals(stored.reasonCode())) {
+            throw new IllegalStateException("Unknown emergency safety referral decision");
+        }
+        return new SafetyReferral(stored.criterionId(), stored.criterionVersion(), stored.decidedAt(),
+                stored.referredAt(), stored.guidancePresentedAt());
     }
 
     private static Intake fromIntake(AppointmentIntake intake) {

@@ -68,6 +68,9 @@ public class AppointmentTriageService {
     @Transactional
     public Appointment retry(String appointmentId) {
         Appointment appointment = loadAppointment(appointmentId);
+        if (appointment.getSafetyReferral() != null) {
+            throw new AppointmentStatusConflictException("Emergency safety referral blocks triage retry");
+        }
         var history = assessments.findByAppointmentId(appointmentId);
         if (history.size() != 1 || history.getFirst().getStatus() != TriageAssessmentStatus.PENDING_REVIEW) {
             throw new AppointmentStatusConflictException("Retry requires exactly one pending triage assessment");
@@ -104,7 +107,7 @@ public class AppointmentTriageService {
     }
 
     private TriageAssessment score(Appointment appointment, TriageAssessment assessment) {
-        TriageEngine.Input input = new TriageEngine.Input(appointment.getIntake().visitType());
+        TriageEngine.Input input = clinicalInput(appointment);
         Integer rawScore;
         try {
             rawScore = CandidateRetries.score(engine, input);
@@ -122,6 +125,18 @@ public class AppointmentTriageService {
             return assessment.markPendingReview(TriageReasonCode.ASSESSMENT_INVALID, Instant.now());
         }
         return assessment.complete(new TriageResult(urgency), Instant.now());
+    }
+
+    private static TriageEngine.Input clinicalInput(Appointment appointment) {
+        var intake = appointment.getIntake();
+        var context = appointment.getClinicalContext();
+        if (context == null) {
+            return new TriageEngine.Input(intake.visitType(), intake.reasonForVisit(), intake.symptoms(),
+                    intake.symptomDuration(), null, null, null, null, null, null);
+        }
+        return new TriageEngine.Input(intake.visitType(), intake.reasonForVisit(), intake.symptoms(),
+                intake.symptomDuration(), context.age(), context.pregnant(), context.chronicConditions(),
+                context.takingMedication(), context.currentMedications(), context.allergies());
     }
 
     private static LocalDateTime localTime(Instant time) {

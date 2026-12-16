@@ -52,9 +52,16 @@ public class PatientAppointmentController {
 
     @PostMapping
     public ResponseEntity<AppointmentResponse> createDraft(@AuthenticationPrincipal AuthenticatedUser user) {
-        AppointmentResponse draft = responses.detail(service.createDraft(user));
-        return ResponseEntity.created(UriComponentsBuilder.fromPath(PATH)
-                .pathSegment(draft.appointmentId()).build().toUri()).body(draft);
+
+        AppointmentResponse draft =
+                responses.detail(service.createDraft(user));
+
+        return ResponseEntity.created(
+                UriComponentsBuilder.fromPath(PATH)
+                        .pathSegment(draft.appointmentId())
+                        .build()
+                        .toUri()
+        ).body(draft);
     }
 
     @GetMapping("/{id}")
@@ -79,6 +86,13 @@ public class PatientAppointmentController {
     public AppointmentResponse submitRequest(
             @AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id) {
         return responses.detail(CandidateRetries.run(() -> service.submitRequest(user, id)));
+    }
+
+    @PostMapping("/{id}/emergency-guidance/presented")
+    public ResponseEntity<Void> recordEmergencyGuidancePresentation(
+            @AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id) {
+        service.recordEmergencyGuidancePresentation(user, id);
+        return ResponseEntity.noContent().build();
     }
 
     @DeleteMapping("/{id}")

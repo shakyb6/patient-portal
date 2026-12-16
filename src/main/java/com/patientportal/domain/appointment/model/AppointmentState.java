@@ -27,11 +27,15 @@ public record AppointmentState(
         String replacementAppointmentId,
         LocalDateTime rescheduledAt,
         LocalDateTime completedAt,
-        LocalDateTime noShowMarkedAt
+        LocalDateTime noShowMarkedAt,
+        SafetyReferral safetyReferral
 ) {
     public AppointmentState {
         Objects.requireNonNull(status, "Appointment status is required");
         Objects.requireNonNull(updatedAt, "Appointment update time is required");
         validationErrors = List.copyOf(validationErrors);
+        if (safetyReferral != null && status != AppointmentStatus.REFERRED_TO_CLINICAL_STAFF) {
+            throw new IllegalArgumentException("A safety referral requires a referred appointment");
+        }
     }
 }

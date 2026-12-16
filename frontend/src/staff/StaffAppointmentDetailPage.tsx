@@ -101,6 +101,8 @@ function AppointmentDetail({ path }: { path: string }) {
       {appointment && saved && (
         <>
           <dl className="row g-3 mb-4">
+            <div className="col-md-4 text-break"><RecordField label="Patient name">{appointment.patientName ?? 'Name unavailable'}</RecordField></div>
+            <div className="col-md-4 text-break"><RecordField label="Patient ID">{appointment.patientId}</RecordField></div>
             <div className="col-md-4"><RecordField label="Status">{appointmentStatus(appointment.status)}</RecordField></div>
             <div className="col-md-4"><RecordField label="Visit type">{appointment.visitType ? visitTypes[appointment.visitType] : 'Appointment'}</RecordField></div>
             <div className="col-md-4"><RecordField label="Request reference">{appointment.requestReference ?? 'Not assigned'}</RecordField></div>
@@ -109,6 +111,23 @@ function AppointmentDetail({ path }: { path: string }) {
             <div className="col-md-4"><RecordField label="Last updated">{clinicDateTime(appointment.updatedAt)}</RecordField></div>
           </dl>
           <ValidationSummary errors={saved.validationErrors} />
+          {saved.safetyReferral && (
+            <section className="alert alert-warning" aria-labelledby="safety-referral-title">
+              <h2 id="safety-referral-title" className="h5">Emergency safety referral</h2>
+              <p>{readable(saved.safetyReferral.reasonCode)} · {readable(saved.safetyReferral.decision)}</p>
+              <dl className="mb-0">
+                <dt>Criterion</dt>
+                <dd>{readable(saved.safetyReferral.criterionId)} ({saved.safetyReferral.criterionVersion})</dd>
+                <dt>Decision time</dt>
+                <dd>{formatInstant(saved.safetyReferral.decidedAt)}</dd>
+                <dt>Referred for review</dt>
+                <dd>{formatInstant(saved.safetyReferral.referredAt)}</dd>
+                <dt>Guidance presentation</dt>
+                <dd className="mb-0">{saved.safetyReferral.guidancePresentedAt
+                  ? formatInstant(saved.safetyReferral.guidancePresentedAt) : 'Awaiting portal receipt'}</dd>
+              </dl>
+            </section>
+          )}
           {appointment.proposal && (
             <section className="border rounded-3 p-3 mb-4">
               <h2 className="h5">Proposed appointment</h2>

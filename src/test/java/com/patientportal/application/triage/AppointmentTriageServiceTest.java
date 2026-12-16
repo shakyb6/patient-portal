@@ -50,7 +50,9 @@ class AppointmentTriageServiceTest {
     void completesAndRoutesByBand(VisitType visit, int score, UrgencyBand band, AppointmentStatus status)
             throws TriageEngineUnavailableException {
         Appointment appointment = validated(visit, true);
-        when(engine.score(new TriageEngine.Input(visit))).thenReturn(score);
+        var input = new TriageEngine.Input(visit, "Synthetic visit", null, null,
+                30, null, null, false, null, null);
+        when(engine.score(input)).thenReturn(score);
 
         service.start(ID);
 
@@ -64,14 +66,16 @@ class AppointmentTriageServiceTest {
         assertThat(assessment.getResult().orElseThrow().urgencyBand()).isEqualTo(band);
         assertThat(assessment.getAuditHistory()).extracting(TriageAuditEntry::event)
                 .containsExactly(TriageAuditEvent.STARTED, TriageAuditEvent.COMPLETED);
-        verify(engine).score(new TriageEngine.Input(visit));
+        verify(engine).score(input);
     }
 
     @Test
     void mockReturnsTheSameValidScoreForBothEligibleVisits() {
         MockTriageEngine mockEngine = new MockTriageEngine();
-        assertThat(mockEngine.score(new TriageEngine.Input(VisitType.CONSULTATION))).isEqualTo(50);
-        assertThat(mockEngine.score(new TriageEngine.Input(VisitType.FOLLOW_UP))).isEqualTo(50);
+        for (VisitType type : List.of(VisitType.CONSULTATION, VisitType.FOLLOW_UP)) {
+            assertThat(mockEngine.score(new TriageEngine.Input(type, "Synthetic visit", null, null,
+                    30, null, null, false, null, null))).isEqualTo(50);
+        }
     }
 
     @ParameterizedTest
@@ -180,7 +184,7 @@ class AppointmentTriageServiceTest {
             appointment = Appointment.restore(new AppointmentState(
                     ID, state.patientId(), state.requestReference(), null, AppointmentStatus.TRIAGE_PENDING,
                     state.intake(), state.clinicalContext(), state.preferences(), null, null, null,
-                    CREATED, CREATED, CREATED, null, List.of(), null, null, null, null, null, null, null));
+                    CREATED, CREATED, CREATED, null, List.of(), null, null, null, null, null, null, null, null));
             when(appointments.findById(ID)).thenReturn(Optional.of(appointment));
         }
 

@@ -76,7 +76,8 @@ class PostgresAppointmentTriageServiceTest {
         assertThat(repeated.getAssessmentId()).isEqualTo(original.getAssessmentId());
         assertThat(repeated.getAuditHistory()).isEqualTo(original.getAuditHistory());
         assertThat(repeated.getResult()).isEqualTo(original.getResult());
-        verify(engine).score(new TriageEngine.Input(visit));
+        verify(engine).score(new TriageEngine.Input(visit, "Synthetic visit", null, null,
+                30, null, null, false, null, null));
     }
 
     @Test

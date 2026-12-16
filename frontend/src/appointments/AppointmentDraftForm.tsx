@@ -127,7 +127,8 @@ function ClinicalListField({ id, label, values, onChange }: {
   )
 }
 
-export function EmergencyGuidance() {
+export function EmergencyGuidance({ message }: { message?: string }) {
+  if (message) return <p role="alert" className="alert alert-danger">{message}</p>
   return <p className="alert alert-warning mb-0">If you need emergency care, seek emergency assistance now. Do not wait for a portal appointment.</p>
 }
 

@@ -254,7 +254,7 @@ class AppointmentSchedulingServiceTest {
         Appointment appointment = Appointment.restore(new AppointmentState(
                 ID, "synthetic-patient", "request", null, status,
                 new AppointmentIntake(type, "Synthetic visit", null, null), null, PREFERENCES, null, consent, null,
-                created, created, created, null, List.of(), null, null, null, null, null, null, null));
+                created, created, created, null, List.of(), null, null, null, null, null, null, null, null));
         when(appointments.findById(ID)).thenReturn(Optional.of(appointment));
         return appointment;
     }

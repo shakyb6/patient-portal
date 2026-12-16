@@ -54,6 +54,17 @@ public class AppointmentJpaEntity {
     private AppointmentJpaValues.Proposal proposal;
 
     @Embedded
+    private SafetyReferralEmbeddable safetyReferral;
+
+    public SafetyReferralEmbeddable getSafetyReferral() {
+        return safetyReferral;
+    }
+
+    public void setSafetyReferral(SafetyReferralEmbeddable safetyReferral) {
+        this.safetyReferral = safetyReferral;
+    }
+
+    @Embedded
     @AttributeOverrides({
             @AttributeOverride(name = "timestamp", column = @Column(name = "created_at", nullable = false)),
             @AttributeOverride(name = "extraNanos", column = @Column(name = "created_at_extra_nanos", nullable = false))

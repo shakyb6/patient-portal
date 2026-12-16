@@ -9,6 +9,7 @@ import org.springframework.stereotype.Repository;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 @Repository
 public class PostgresPatientRepository implements PatientRepository {
@@ -33,6 +34,11 @@ public class PostgresPatientRepository implements PatientRepository {
     public Optional<Patient> findById(String patientId) {
         return jpaRepository.findById(patientId)
                 .map(mapper::toDomain);
+    }
+
+    @Override
+    public List<Patient> findAllById(Set<String> patientIds) {
+        return jpaRepository.findAllById(patientIds).stream().map(mapper::toDomain).toList();
     }
 
     @Override

@@ -4,6 +4,7 @@ import com.patientportal.domain.appointment.exception.AppointmentStatusConflictE
 import com.patientportal.domain.appointment.validation.AppointmentValidator;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -43,6 +44,7 @@ public class Appointment {
 
     private LocalDateTime completedAt;
     private LocalDateTime noShowMarkedAt;
+    private SafetyReferral safetyReferral;
 
     private Appointment(
             String appointmentId,
@@ -110,6 +112,7 @@ public class Appointment {
         appointment.rescheduledAt = state.rescheduledAt();
         appointment.completedAt = state.completedAt();
         appointment.noShowMarkedAt = state.noShowMarkedAt();
+        appointment.safetyReferral = state.safetyReferral();
         return appointment;
     }
 
@@ -120,7 +123,7 @@ public class Appointment {
                 triageConsent, proposal, createdAt, updatedAt, submittedAt,
                 confirmedAt, validationErrors, reservationId, cancellationReason,
                 cancelledAt, replacementAppointmentId, rescheduledAt, completedAt,
-                noShowMarkedAt);
+                noShowMarkedAt, safetyReferral);
     }
 
     public void updateDraft(
@@ -281,6 +284,32 @@ public class Appointment {
 
     public LocalDateTime getNoShowMarkedAt() {
         return noShowMarkedAt;
+    }
+
+    public SafetyReferral getSafetyReferral() {
+        return safetyReferral;
+    }
+
+    public void referForSafety(String criterionId, String criterionVersion, Instant decisionTime,
+                               ValidationResult externalResult, LocalDateTime currentTime) {
+        ensureStatus(AppointmentStatus.SUBMITTED);
+        var errors = new ArrayList<>(validateRequest(currentTime).errors());
+        errors.addAll(externalResult.errors());
+        var referral = new SafetyReferral(criterionId, criterionVersion, decisionTime, decisionTime, null);
+        markReferred(currentTime);
+        validationErrors = List.copyOf(errors);
+        safetyReferral = referral;
+    }
+
+    public boolean recordEmergencyGuidancePresentation(Instant presentedAt) {
+        if (safetyReferral == null) {
+            throw new AppointmentStatusConflictException("Appointment has no emergency safety referral");
+        }
+        if (safetyReferral.guidancePresentedAt() != null) {
+            return false;
+        }
+        safetyReferral = safetyReferral.recordPresentation(presentedAt);
+        return true;
     }
 
     public LocalDateTime getCompletedAt() {

@@ -94,6 +94,7 @@ export interface AppointmentSummary extends RequestState {
 
 export interface AppointmentRequest extends RequestState, DraftFields {
   validationErrors: ValidationError[]
+  emergencyGuidance?: { message: string }
   lifecycle?: {
     cancellationReason?: string
     cancelledAt?: string
@@ -134,6 +135,9 @@ export const appointmentRequests = {
   },
   async changeStatus(id: string, action: 'submit' | 'reopen') {
     return (await api.post<AppointmentRequest>(`${endpoint}/${encodeURIComponent(id)}/${action}`)).data
+  },
+  async recordEmergencyGuidancePresentation(id: string) {
+    await api.post(`${endpoint}/${encodeURIComponent(id)}/emergency-guidance/presented`)
   },
   async respond(request: AppointmentRequest, action: ProposalAction) {
     return (await api.post<AppointmentRequest>(

@@ -195,7 +195,7 @@ export function SavedRequest({ request }: { request: AppointmentRequest }) {
         { field: 'visitType', label: 'Visit type', value: intake?.visitType && visitTypes[intake.visitType] },
         { field: 'reasonForVisit', label: 'Reason for visit', value: intake?.reasonForVisit },
       ]} />
-      {symptomBased && <EmergencyGuidance />}
+      {symptomBased && !request.emergencyGuidance && <EmergencyGuidance />}
       {(symptomBased || clinical || intake?.symptoms || intake?.symptomDuration) && (
         <DetailSection label="Clinical information" errors={errors} groupFields={['clinicalContext']} fields={[
           { field: 'symptoms', label: 'Symptoms', value: intake?.symptoms },
