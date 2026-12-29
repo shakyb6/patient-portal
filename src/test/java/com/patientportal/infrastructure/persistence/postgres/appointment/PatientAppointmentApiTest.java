@@ -1,5 +1,7 @@
 package com.patientportal.infrastructure.persistence.postgres.appointment;
 
+import ca.uhn.fhir.context.FhirContext;
+import ca.uhn.fhir.parser.StrictErrorHandler;
 import com.jayway.jsonpath.JsonPath;
 import com.patientportal.application.appointment.BookingLocks;
 import com.patientportal.application.appointment.AppointmentLifecycleService;
@@ -12,6 +14,7 @@ import com.patientportal.application.appointment.AppointmentRequestService;
 import com.patientportal.application.appointment.AppointmentSchedulingService;
 import com.patientportal.application.appointment.SlotGenerationService;
 import com.patientportal.application.identity.AuthenticationService;
+import com.patientportal.application.patient.PatientProfileService;
 import com.patientportal.application.patient.PatientResourceCatalog;
 import com.patientportal.presentation.controller.PatientResourceCatalogController;
 import com.patientportal.presentation.dto.response.PatientAppointmentResponses;
@@ -38,6 +41,8 @@ import com.patientportal.domain.notification.model.Notification.Type;
 import com.patientportal.domain.notification.model.ReminderSettings;
 import com.patientportal.domain.notification.repository.NotificationRepository;
 import com.patientportal.domain.notification.repository.ReminderSettingsRepository;
+import com.patientportal.domain.patient.model.Address;
+import com.patientportal.domain.patient.model.EmergencyContact;
 import com.patientportal.domain.patient.model.Patient;
 import com.patientportal.domain.patient.repository.PatientRepository;
 import com.patientportal.domain.staff.model.Staff;
@@ -71,6 +76,8 @@ import com.patientportal.infrastructure.persistence.postgres.patient.adapter.Pos
 import com.patientportal.infrastructure.persistence.postgres.patient.mapper.PatientMapper;
 import com.patientportal.infrastructure.scheduling.AppointmentReminderJob;
 import com.patientportal.presentation.controller.PatientAppointmentController;
+import com.patientportal.presentation.controller.PatientFhirController;
+import com.patientportal.presentation.controller.PatientFhirMapper;
 import com.patientportal.presentation.controller.StaffAppointmentController;
 import com.patientportal.presentation.exception.AppointmentExceptionHandler;
 import com.patientportal.presentation.exception.GlobalExceptionHandler;
@@ -116,6 +123,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.temporal.TemporalAdjusters;
 import java.util.List;
@@ -168,6 +176,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @EnabledIfEnvironmentVariable(named = "APPOINTMENT_TEST_JDBC_URL", matches = "jdbc:postgresql:.*")
 class PatientAppointmentApiTest {
     private static final String APPOINTMENTS = "/api/patient/appointments";
+    private static final String FHIR = "/api/patient/fhir";
+    private static final String FHIR_JSON = "application/fhir+json";
+    private static final FhirContext FHIR_R4 = FhirContext.forR4();
     private static final LocalDate BOOKING_DAY = LocalDate.now().plusDays(7)
             .with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
     private static final LocalDateTime BOOKING_NOW = BOOKING_DAY.atTime(8, 0);
@@ -238,6 +249,118 @@ class PatientAppointmentApiTest {
         when(clinicClock.getZone()).thenReturn(ZoneOffset.UTC);
         when(clinicClock.instant()).thenAnswer(call -> bookingTime.get());
         mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(securityFilter).build();
+    }
+
+    @Test
+    void fhirProfileUsesTheAuthenticatedHolderAndOmitsPrivateData() throws Exception {
+        String patientId = "historical_" + UUID.randomUUID();
+        String owner = patientToken(patientId);
+        String otherPatientId = UUID.randomUUID().toString();
+        String other = patientToken(otherPatientId);
+        var postgres = new PostgresPatientRepository(patientRows, new PatientMapper());
+        postgres.save(new Patient(patientId, "Synthetic Patient Example", "synthetic@example.test", null,
+                new Address("1 Example Road", null, "Test City", "Test State", "12345", "Test Country"),
+                new EmergencyContact("Unexported Contact", "Other", "0123456789")));
+        when(patients.findById(patientId)).thenAnswer(call -> postgres.findById(patientId));
+
+        var parser = FHIR_R4.newJsonParser().setParserErrorHandler(new StrictErrorHandler());
+        String json = fhirJson("/profile", owner);
+        var profile = parser.parseResource(org.hl7.fhir.r4.model.Patient.class, json);
+        assertThat(profile.hasId()).isFalse();
+        assertThat(profile.getIdentifierFirstRep().getSystem()).isEqualTo("urn:patient-portal:patient-id");
+        assertThat(profile.getIdentifierFirstRep().getValue()).isEqualTo(patientId);
+        assertThat(profile.getNameFirstRep().getText()).isEqualTo("Synthetic Patient Example");
+        assertThat(profile.getTelecom()).hasSize(1);
+        assertThat(profile.getTelecomFirstRep().getValue()).isEqualTo("synthetic@example.test");
+        assertThat(profile.getAddressFirstRep().getLine()).hasSize(1);
+        assertThat(json).doesNotContain("Unexported Contact", "passwordHash", "roles", "birthDate", "gender");
+
+        String otherJson = fhirJson("/profile", other);
+        var otherProfile = parser.parseResource(org.hl7.fhir.r4.model.Patient.class, otherJson);
+        assertThat(otherJson).doesNotContain(patientId, "Synthetic Patient Example");
+        assertThat(otherProfile.getIdElement().getIdPart()).isEqualTo(otherPatientId);
+        assertThat(otherProfile.getTelecom()).hasSize(2);
+        assertThat(otherProfile.hasAddress()).isFalse();
+
+        for (String path : List.of("/profile", "/appointments", "/appointments/unknown")) {
+            mvc.perform(get(FHIR + path)).andExpect(status().isUnauthorized());
+            mvc.perform(bearer(get(FHIR + path), "invalid")).andExpect(status().isUnauthorized());
+            mvc.perform(bearer(get(FHIR + path), staffToken(UserRole.OFFICE_STAFF))).andExpect(status().isForbidden());
+            mvc.perform(bearer(get(FHIR + path), staffToken(UserRole.ADMIN))).andExpect(status().isForbidden());
+            mvc.perform(bearer(post(FHIR + path), owner)).andExpect(status().isMethodNotAllowed());
+        }
+    }
+
+    @Test
+    void fhirAppointmentsExportOnlyOwnedCurrentConfirmedBookings() throws Exception {
+        String patient = UUID.randomUUID().toString();
+        String owner = patientToken(patient);
+        String otherPatient = UUID.randomUUID().toString();
+        String other = patientToken(otherPatient);
+        var resources = bookingResources();
+        var future = confirm(offered(patient, VisitType.CONSULTATION, resources, bookingSlot(12, 30)), owner);
+        var past = confirm(offered(patient, VisitType.CONSULTATION, resources, bookingSlot(9, 30)), owner);
+        var completed = confirm(offered(patient, VisitType.CONSULTATION, resources, bookingSlot(10, 30)), owner);
+        var noShow = confirm(offered(patient, VisitType.CONSULTATION, resources, bookingSlot(11, 30)), owner);
+        var cancelled = confirm(offered(patient, VisitType.CONSULTATION, resources, lifecycleSlot(11, 30)), owner);
+        mvc.perform(cancelAction(cancelled, owner)).andExpect(status().isOk());
+        var original = confirm(offered(patient, VisitType.CONSULTATION, resources, lifecycleSlot(13, 30)), owner);
+        var replacement = offered(patient, VisitType.CONSULTATION, resources, lifecycleSlot(14, 30));
+        mvc.perform(rescheduleAction(original, replacement, owner)).andExpect(status().isOk());
+        var pending = offered(patient, VisitType.CONSULTATION, resources, bookingSlot(14, 30));
+        var foreign = confirm(offered(otherPatient, VisitType.CONSULTATION, resources, bookingSlot(13, 30)), other);
+        String draft = appointmentId(createDraft(owner));
+        setBookingTime(BOOKING_DAY.atTime(11, 45));
+        String office = staffToken(UserRole.OFFICE_STAFF);
+        mvc.perform(attendanceAction(completed, "complete", office)).andExpect(status().isOk());
+        mvc.perform(attendanceAction(noShow, "no-show", office)).andExpect(status().isOk());
+        ZoneId clinicZone = ZoneId.of("Asia/Kolkata");
+        when(clinicClock.getZone()).thenReturn(clinicZone);
+        bookingTime.set(BOOKING_DAY.atTime(11, 45).atZone(clinicZone).toInstant());
+        var parser = FHIR_R4.newJsonParser().setParserErrorHandler(new StrictErrorHandler());
+
+        String json = fhirJson("/appointments", owner);
+        var bundle = parser.parseResource(org.hl7.fhir.r4.model.Bundle.class, json);
+        assertThat(bundle.getType()).isEqualTo(org.hl7.fhir.r4.model.Bundle.BundleType.COLLECTION);
+        assertThat(bundle.getEntry()).extracting(entry -> entry.getFullUrl()).containsExactly(
+                "urn:uuid:" + past.getAppointmentId(), "urn:uuid:" + future.getAppointmentId(),
+                "urn:uuid:" + replacement.getAppointmentId());
+        assertThat(json).doesNotContain("Synthetic visit", "clinicalContext", "urgencyScore", "holdExpiresAt", otherPatient);
+        var empty = parser.parseResource(org.hl7.fhir.r4.model.Bundle.class, fhirJson("/appointments", patientToken()));
+        assertThat(empty.getEntry()).isEmpty();
+
+        var exported = parser.parseResource(org.hl7.fhir.r4.model.Appointment.class,
+                fhirJson("/appointments/" + future.getAppointmentId(), owner));
+        assertThat(exported.getIdElement().getIdPart()).isEqualTo(future.getAppointmentId());
+        assertThat(exported.getStatus().toCode()).isEqualTo("booked");
+        assertThat(exported.getIdentifierFirstRep().getSystem()).isEqualTo("urn:patient-portal:booking-number");
+        assertThat(exported.getIdentifierFirstRep().getValue()).isEqualTo(future.getAppointmentNumber());
+        assertThat(exported.getStart().toInstant()).isEqualTo(BOOKING_DAY.atTime(12, 0).atZone(clinicZone).toInstant());
+        assertThat(exported.getEnd().toInstant()).isEqualTo(BOOKING_DAY.atTime(12, 30).atZone(clinicZone).toInstant());
+        assertThat(exported.getServiceTypeFirstRep().getText()).isEqualTo("CONSULTATION");
+        var participant = exported.getParticipantFirstRep();
+        assertThat(participant.getStatus().toCode()).isEqualTo("accepted");
+        assertThat(participant.getActor().getType()).isEqualTo("Patient");
+        assertThat(participant.getActor().getIdentifier().getSystem()).isEqualTo("urn:patient-portal:patient-id");
+        assertThat(participant.getActor().getIdentifier().getValue()).isEqualTo(patient);
+
+        for (String id : List.of(draft, pending.getAppointmentId(), cancelled.getAppointmentId(),
+                completed.getAppointmentId(), noShow.getAppointmentId(), original.getAppointmentId(),
+                foreign.getAppointmentId(), UUID.randomUUID().toString())) {
+            var response = mvc.perform(bearer(get(FHIR + "/appointments/" + id), owner).accept(FHIR_JSON))
+                    .andExpect(status().isNotFound())
+                    .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                    .andReturn().getResponse();
+            assertThat(response.getContentAsString()).isEmpty();
+        }
+    }
+
+    private String fhirJson(String path, String token) throws Exception {
+        return mvc.perform(bearer(get(FHIR + path), token).accept(FHIR_JSON))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CONTENT_TYPE, FHIR_JSON))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andReturn().getResponse().getContentAsString();
     }
 
     @ParameterizedTest
@@ -2707,6 +2830,7 @@ class PatientAppointmentApiTest {
     @Import({PostgresAppointmentRepositoryTest.Config.class, SecurityConfig.class, JwtAccessTokens.class,
             AuthenticationService.class, BCryptPasswordHasher.class, PortalAuthenticationProvider.class,
             PortalJwtAuthenticationConverter.class, PatientAppointmentController.class,
+            PatientProfileService.class, PatientFhirController.class, PatientFhirMapper.class,
             StaffAppointmentController.class, AppointmentLifecycleService.class,
             StaffAppointmentAccess.class, StaffAppointmentMonitoringService.class,
             AppointmentReminderService.class, AppointmentReminderJob.class, ProposalHolds.class, ProposalHoldExpiryJob.class,

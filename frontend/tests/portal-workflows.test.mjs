@@ -53,6 +53,7 @@ test('patient workflows and staff monitoring preserve actions, revisions, and na
   let draftSaved = draft
   let reminderDays = 7
   let notificationFixture = 'populated'
+  let fhirUnavailable = false
   const server = await preview({
     configFile: false,
     root: baselineRoot,
@@ -68,7 +69,7 @@ test('patient workflows and staff monitoring preserve actions, revisions, and na
           const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined
           const { method, headers } = request
           const path = url.pathname
-          calls.push({ method, path, query: url.searchParams, body })
+          calls.push({ method, path, query: url.searchParams, body, accept: headers.accept })
           let status = 200
           let data
           if (path === '/api/auth/login') {
@@ -79,6 +80,11 @@ test('patient workflows and staff monitoring preserve actions, revisions, and na
             data = { accountId: 'demo', holderId: 'demo', holderType: roles.includes('PATIENT') ? 'PATIENT' : 'STAFF', roles }
           } else if (path === '/api/patient/profile') {
             data = { fullName: 'Synthetic Patient' }
+          } else if (path === '/api/patient/fhir/profile') {
+            data = { resourceType: 'Patient', name: [{ text: 'Synthetic Patient' }] }
+          } else if (path === '/api/patient/fhir/appointments') {
+            if (fhirUnavailable) status = 503
+            data = { resourceType: 'Bundle', type: 'collection' }
           } else if (path === notificationPath) {
             const page = Number(url.searchParams.get('page'))
             const size = Number(url.searchParams.get('size'))
@@ -133,7 +139,9 @@ test('patient workflows and staff monitoring preserve actions, revisions, and na
           } else {
             status = 404
           }
-          response.writeHead(status, { 'Content-Type': 'application/json' })
+          const contentType = status === 200 && path.startsWith('/api/patient/fhir/')
+            ? 'application/fhir+json' : 'application/json'
+          response.writeHead(status, { 'Content-Type': contentType })
           response.end(JSON.stringify(data ?? {}))
         })
       },
@@ -217,13 +225,51 @@ test('patient workflows and staff monitoring preserve actions, revisions, and na
       await click('My appointments')
       await text('BOOK-001')
       assert.deepEqual(await activePortalLinks(), ['My appointments'])
+      assert.equal(countSince(0, '/api/patient/fhir/'), 0)
       await click('History')
       await text('You have no appointments in your history.')
       assert.deepEqual(await activePortalLinks(), ['My appointments'])
+      await page.evaluate(`(() => {
+        const createObjectURL = URL.createObjectURL
+        URL.createObjectURL = (blob) => {
+          void blob.text().then(value => {
+            window.downloadedFhir = { type: blob.type, data: JSON.parse(value) }
+          })
+          return createObjectURL(blob)
+        }
+        const clickAnchor = HTMLAnchorElement.prototype.click
+        HTMLAnchorElement.prototype.click = function () {
+          if (this.download) window.fhirFilename = this.download
+          else clickAnchor.call(this)
+        }
+      })()`)
+      fhirUnavailable = true
+      await click('Download confirmed appointments (FHIR JSON)')
+      await text('Could not reach the portal. Please try again.')
+      assert.equal(await page.evaluate('Boolean(window.fhirFilename)'), false)
+      fhirUnavailable = false
+      await click('Download confirmed appointments (FHIR JSON)')
+      await wait('window.downloadedFhir?.data.resourceType === "Bundle"')
+      assert.equal(await page.evaluate('window.fhirFilename'), 'patient-appointments.fhir.json')
+      assert.deepEqual(await page.evaluate('window.downloadedFhir'), {
+        type: 'application/fhir+json', data: { resourceType: 'Bundle', type: 'collection' },
+      })
+      assert.equal(matches('/api/patient/fhir/appointments').at(-1).accept, 'application/fhir+json')
       await click('Menu')
       await click('Appointment requests')
       await text('New request')
       assert.deepEqual(await activePortalLinks(), ['Appointment requests'])
+      await click('Menu')
+      await click('Profile')
+      await button('Download profile (FHIR JSON)')
+      assert.equal(matches('/api/patient/fhir/profile').length, 0)
+      await click('Download profile (FHIR JSON)')
+      await wait('window.downloadedFhir?.data.resourceType === "Patient"')
+      assert.equal(await page.evaluate('window.fhirFilename'), 'patient-profile.fhir.json')
+      assert.deepEqual(await page.evaluate('window.downloadedFhir'), {
+        type: 'application/fhir+json', data: { resourceType: 'Patient', name: [{ text: 'Synthetic Patient' }] },
+      })
+      assert.equal(matches('/api/patient/fhir/profile').at(-1).accept, 'application/fhir+json')
       await click('Menu')
       await click('Patient home')
       await text('Welcome, Synthetic Patient')

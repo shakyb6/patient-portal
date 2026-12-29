@@ -3,6 +3,14 @@
 
 # Patient Portal Progress
 
+## Patient FHIR R4 exports
+
+- Signed-in patients can download their own profile from **Profile** and their confirmed bookings from **My appointments**. Downloads run on click, and the appointment bundle covers eligible past and future bookings.
+- The read-only routes are `GET /api/patient/fhir/profile`, `GET /api/patient/fhir/appointments`, and `GET /api/patient/fhir/appointments/{id}`. They reuse the bearer JWT, patient-only role gate, account checks, and owned appointment lookup. HAPI FHIR 8.6.0 serializes R4 Patient, Appointment, and collection Bundle resources as `application/fhir+json` with `Cache-Control: no-store`.
+- The appointment export uses the existing clinic clock to interpret the stored local slot. The clock follows the JVM default timezone, so deployments serving the same data must use the same clinic timezone. The feature uses the existing database schema. [Task](CURRENT_TASK.md)
+- All 161 targeted Maven tests passed with disposable PostgreSQL 18.6 enabled. These included 134 appointment API tests, 13 patient records API tests, and 14 JWT acceptance tests. Both FHIR cases also passed a focused rerun with the final clinic-time fixture. They parsed actual response bodies with HAPI R4 strict parsing and checked the mapped fields, time conversion, booking eligibility, empty bundles, cache headers, role restrictions, and patient ownership.
+- Frontend lint, the production build, and both headless browser suites passed. The browser workflow checks authenticated downloads, filenames and payloads, an empty bundle, recovery after an error, and existing portal navigation.
+
 ## Patient notification design
 
 - The full feed and dashboard preview share notification cards with event icons, timestamps, and links to the related appointment or insurance submission. The full feed distinguishes clinic appointment time from the notification timestamp and shows pagination when there is another page to navigate to. The existing notification API, ordering, and access rules are preserved.

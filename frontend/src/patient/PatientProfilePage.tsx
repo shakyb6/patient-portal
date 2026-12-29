@@ -4,6 +4,7 @@ import type { FormEvent } from 'react'
 import { formText, patientPaths, updateContact } from './patientResources'
 import type { PatientProfile } from './patientResources'
 import { PatientResourceStatus } from './PatientResourceStatus'
+import { FhirDownloadButton } from './FhirDownloadButton'
 import { usePatientResource } from './usePatientResource'
 import { usePatientWrite } from './usePatientWrite'
 
@@ -93,7 +94,7 @@ export function PatientProfilePage() {
 
   return (
     <section className="portal-surface">
-      <PageHeading title="Profile" />
+      <PageHeading title="Profile" actions={profile && <FhirDownloadButton resource="profile" />} />
       <PatientResourceStatus {...resource} />
       {profile && (
         <>

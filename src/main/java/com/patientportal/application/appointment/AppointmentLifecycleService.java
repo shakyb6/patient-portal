@@ -1,5 +1,6 @@
 package com.patientportal.application.appointment;
 
+import com.patientportal.application.appointment.exception.AppointmentNotFoundException;
 import com.patientportal.application.identity.AuthenticatedUser;
 import com.patientportal.application.notification.NotificationAlerts;
 import com.patientportal.domain.appointment.exception.AppointmentStatusConflictException;
@@ -128,6 +129,31 @@ public class AppointmentLifecycleService {
     @Transactional(readOnly = true)
     public List<Appointment> history(AuthenticatedUser user) {
         return listBookings(user, false);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Appointment> confirmedBookings(AuthenticatedUser user) {
+        requests.ensureActivePatientAccount(user);
+        Comparator<Appointment> byStart = Comparator.comparing(appointment -> appointment.getProposal().timeSlot().startTime());
+        return appointments.findByPatientId(user.holderId()).stream()
+                .filter(AppointmentLifecycleService::isConfirmedBooking)
+                .sorted(byStart.thenComparing(Appointment::getAppointmentId))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Appointment confirmedBooking(AuthenticatedUser user, String id) {
+        requests.ensureActivePatientAccount(user);
+        Appointment appointment = requests.getMyAppointment(user, id);
+        if (!isConfirmedBooking(appointment)) {
+            throw new AppointmentNotFoundException("Appointment not found");
+        }
+        return appointment;
+    }
+
+    private static boolean isConfirmedBooking(Appointment appointment) {
+        return appointment.getStatus() == AppointmentStatus.CONFIRMED
+                && appointment.getConfirmedAt() != null && appointment.getProposal() != null;
     }
 
     private List<Appointment> listBookings(AuthenticatedUser user, boolean upcoming) {

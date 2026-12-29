@@ -3,6 +3,7 @@ import { Link, NavLink } from 'react-router-dom'
 import { appointmentSlotLabel } from './appointmentDisplay'
 import { AppointmentStatus } from './AppointmentStatus'
 import { EmptyState, PageHeading, ResourceStatus } from '../components/PortalUi'
+import { FhirDownloadButton } from '../patient/FhirDownloadButton'
 import { appointmentError, appointmentPath, appointmentRequests, bookingPaths, visitTypes } from './appointmentRequests'
 import type { AppointmentRequest, BookingList } from './appointmentRequests'
 
@@ -23,7 +24,7 @@ export function AppointmentBookingsPage({ view }: { view: BookingList }) {
 
   return (
     <section className="portal-surface">
-      <PageHeading title="My appointments" />
+      <PageHeading title="My appointments" actions={<FhirDownloadButton resource="appointments" />} />
       <nav className="nav nav-tabs mt-3 mb-4" aria-label="Booking views">
         <NavLink className="nav-link" to={bookingPaths.upcoming} end>Upcoming</NavLink>
         <NavLink className="nav-link" to={bookingPaths.history} end>History</NavLink>

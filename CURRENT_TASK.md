@@ -1,4 +1,52 @@
-# Redesign the patient and staff portals
+# Read-only FHIR R4 exports for patients
+
+**Status** — Approved and implemented. See [PROGRESS.md](PROGRESS.md#patient-fhir-r4-exports) for verification.
+
+## Scope
+
+Add patient-only FHIR R4 JSON reads for the signed-in patient's profile and confirmed appointments. Keep the existing portal APIs and workflows. Use HAPI FHIR inside the existing Spring Boot application. FHIR writes, general resource search, a separate FHIR server, and database schema changes are outside this task.
+
+For this export, an eligible appointment has current status `CONFIRMED`, a confirmation timestamp, and a booked slot. Include past bookings that still meet this rule. Drafts, proposals, cancelled or rescheduled originals, completed bookings, and no-shows are excluded. A confirmed rescheduling replacement qualifies on its own.
+
+## API contract
+
+| Request | Successful response |
+| --- | --- |
+| `GET /api/patient/fhir/profile` | One FHIR `Patient` for the authenticated holder. The request takes no patient ID. |
+| `GET /api/patient/fhir/appointments` | A FHIR `Bundle` of type `collection` with the caller's eligible bookings, ordered by booked start time and then appointment ID. An empty result returns an empty bundle. |
+| `GET /api/patient/fhir/appointments/{id}` | One eligible FHIR `Appointment`, identified by its existing portal appointment ID. |
+
+Use HTTP `200`, `Content-Type: application/fhir+json`, and `Cache-Control: no-store` for successful exports. Keep the existing `401` for missing, invalid or expired authentication and `403` for authenticated users without the patient role. Return the same bodyless `404` for missing, foreign, or ineligible bookings so the response does not disclose another patient's records. The appointment bundle is a snapshot of matching bookings without filters or pagination in this increment. [FHIR R4 Bundle](https://hl7.org/fhir/R4/bundle.html)
+
+## Backend changes
+
+1. Pin one compatible HAPI version for `hapi-fhir-base` and `hapi-fhir-structures-r4` in `pom.xml`. Verify dependency resolution and compilation on the branch's Java 21 and Spring Boot 4.1.3 baseline. Add one Spring MVC controller and a small mapper in the presentation layer. Reuse one `FhirContext.forR4()`, create a JSON parser per response, and send the HAPI-serialized payload directly. Keep HAPI types out of the application, domain, and persistence layers. [Maven configuration](pom.xml) · [HAPI parsing and serialization](https://hapifhir.io/hapi-fhir/docs/model/parsers.html)
+2. Place all three endpoints under the existing `/api/patient/**` matcher. Use `@AuthenticationPrincipal AuthenticatedUser` resolved by the current JWT converter, which reloads the account and holder. Read the profile through `PatientProfileService.getMyProfile()` and derive its ID from the verified holder. [Security configuration](src/main/java/com/patientportal/presentation/security/SecurityConfig.java) · [JWT converter](src/main/java/com/patientportal/infrastructure/security/PortalJwtAuthenticationConverter.java) · [Profile service](src/main/java/com/patientportal/application/patient/PatientProfileService.java)
+3. Add two read-only methods to `AppointmentLifecycleService` and use one eligibility predicate for both. For the list, reuse `ensureActivePatientAccount()` and `AppointmentRepository.findByPatientId()` with the verified holder ID. For detail, reuse `AppointmentRequestService.getMyAppointment()` and then apply the eligibility rule. The existing `upcoming()` excludes past slots, and `history()` includes other statuses, so the export has its own read entry point. Use a controller-local handler for the existing not-found exceptions. [Appointment lifecycle](src/main/java/com/patientportal/application/appointment/AppointmentLifecycleService.java) · [Owned appointment lookup](src/main/java/com/patientportal/application/appointment/AppointmentRequestService.java) · [Repository contract](src/main/java/com/patientportal/domain/appointment/repository/AppointmentRepository.java)
+
+## Resource mapping
+
+| Resource | Map from the portal |
+| --- | --- |
+| `Patient` | Use the existing patient ID as a portal-local `identifier` and as the logical `id` if it meets the FHIR ID format. Preserve an incompatible historical ID in the identifier and omit the optional logical ID. Map full name to `HumanName.text`, email and optional phone to `telecom`, and the optional mailing address to `address`. |
+| `Appointment` | Use the existing appointment UUID for `id` and the booking number as a portal-local `identifier`. Map the current confirmed status to `booked`, the booked slot to `start` and `end`, and the visit type to `serviceType.text`. Add an `accepted` patient participant whose actor is a `Patient` logical reference using the same identifier system and value as the profile. |
+| `Bundle` | Use `type: collection`, with one appointment per entry and a `urn:uuid:` full URL based on its appointment UUID. The profile is available through its own endpoint. |
+
+Export only the fields above. Omit emergency contacts, credentials, roles, intake text, triage, holds, and staff-only metadata. Serialize start and end as instants using the existing clinic clock zone. Stored booking times are local and the current clock follows the JVM default zone, so deployments serving the same data must use the same clinic timezone. Keep clinic clock configuration and scheduling behavior outside this change. [FHIR R4 Patient](https://hl7.org/fhir/R4/patient.html) · [FHIR R4 Appointment](https://hl7.org/fhir/R4/appointment.html) · [Clinic clock](src/main/java/com/patientportal/config/DomainServiceConfig.java)
+
+## Minimal frontend changes
+
+Add **Download profile (FHIR JSON)** to the Profile heading when the profile is available and **Download confirmed appointments (FHIR JSON)** to My appointments. The second button exports the same collection from either booking tab. Share one small button component, reuse the Axios bearer interceptor, request a blob on click, and release its object URL after download. Show pending and error states using the existing Bootstrap patterns. Existing page loads and routes stay the same. [Profile page](frontend/src/patient/PatientProfilePage.tsx) · [Bookings page](frontend/src/appointments/AppointmentBookingsPage.tsx) · [Axios client](frontend/src/auth/api.ts)
+
+## Verification after approval
+
+- Parse actual response bodies with HAPI R4 strict parsing and assert mapped fields and required resource elements. Cover a valid and a historical patient ID, optional fields, the participant reference, booking identifiers, bundle ordering, an empty collection, and exact start and end instants in a fixed non-UTC clinic zone. Assert that excluded fields are absent.
+- Extend `PatientAppointmentApiTest` using synthetic patients and disposable PostgreSQL. Verify success, raw FHIR media type and cache headers, `401` for invalid authentication, `403` for office staff and admins, and identical `404` responses for foreign, missing, and ineligible appointments. Verify that only the caller's current confirmed records are exported, including a qualifying past booking, and that write methods are unavailable.
+- Run relevant appointment, patient records, and JWT regression tests. Run frontend lint, build, and the portal and auth browser tests. Verify both downloads send authenticated GETs, use clear filenames, handle empty bundles and failed requests, and leave existing navigation and booking actions working. Record results in `PROGRESS.md` after implementation.
+
+---
+
+# Previous task — Redesign the patient and staff portals
 
 **Status** — Implemented and verified. See [PROGRESS.md](PROGRESS.md#patient-and-staff-portal-redesign-verified-on-2026-12-16) for test results and before-and-after request counts. The earlier database-query proposal is deferred.
 
